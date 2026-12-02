@@ -1021,6 +1021,7 @@ Downloads a remote file from a robot to the local machine via SFTP (ssh2 library
 | `sshPassword` | `string` | `SSH_PASSWORD` | SSH login password |
 | `remoteFilePath` | `string` | (required) | Remote file path to download |
 | `localTargetDir` | `string` | (required) | Local destination directory |
+| `localFileName` | `string \| undefined` | `undefined` | Optional local file name; defaults to `basename(remoteFilePath)` |
 | `verifyChecksum` | `boolean` | `true` | Whether to verify transfer integrity |
 | `checksumAlgorithm` | `"sha256" \| "md5"` | `"sha256"` | Checksum algorithm |
 
@@ -1042,7 +1043,7 @@ Downloads a remote file from a robot to the local machine via SFTP (ssh2 library
 - Verifies remote file exists via SFTP `stat()` before downloading
 - Computes remote checksum first (via SSH `exec sha256sum`), then downloads via SFTP `fastGet`, then computes local checksum
 - Downloads via SFTP `fastGet` with progress logging every 2 seconds
-- File saved as `{localTargetDir}/{basename(remoteFilePath)}`
+- File saved as `{localTargetDir}/{basename(remoteFilePath)}`, or `{localTargetDir}/{localFileName}` when `localFileName` is provided
 - Used by the `download-alpha2-map` DAG with `remoteFilePath` hardcoded to `/opt/cosmos/map/preview/sketch.zip`
 
 ---
@@ -1687,3 +1688,36 @@ Same as `SshCommandTask`.
 - Hardcoded command: `rm -f /tmp/install_deb_package.deb`.
 - Uses `-f` (force) so a missing file is silently ignored.
 - Idempotent and safe to run after the install script has already removed the file.
+
+---
+
+## 51. BackupCalibrationResultTask
+
+### Overview
+
+Downloads the calibration result archive `/tmp/formal_zone_backup.zip` (produced by the preceding `SshCommandTask` compress step) from the robot to the local machine via SFTP. Saves the file as `{localTargetDir}/{Alias}_formal_zone.zip` so that batch executions are easy to tell apart.
+
+### Input Parameters
+
+Inherits all from `SshFileDownloadTask`, and additionally reads:
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `robotAlias` | `string \| undefined` | `undefined` | Robot alias used as the local file name prefix |
+
+`buildParams` always overrides `remoteFilePath` to `/tmp/formal_zone_backup.zip` and sets `localFileName`:
+
+- Alias is trimmed, `[\\/:*?"<>|\s]+` is replaced with `_`, and leading/trailing `_` are removed
+- Empty alias falls back to `robotIp`; when both are empty the prefix is `robot`
+
+### Output Parameters
+
+Same as `SshFileDownloadTask` (`localFilePath` points to the alias-based file name).
+
+### Notes
+
+- Used by the `backup-calibration-result` DAG, whose first node compresses
+  `/opt/cosmos/etc/calib/calibration_result/formal_zone` into `/tmp/formal_zone_backup.zip` via `SshCommandTask` with `sudo: true`
+- The compress command is wrapped in `sh -c '...'` and separated with `;` because `SshCommandTask` splits sudo commands on `&&`
+- `commandTimeout` of the compress node is raised to 60s to tolerate large calibration directories
+- Mock counterpart: `MockBackupCalibrationResultTask` reuses `MockSshFileDownloadTask` execution and the same `buildParams` overrides

@@ -4754,6 +4754,12 @@ describe("UpdateIotGatewayConfigTask", () => {
 
 import { SshFileDownloadTask } from "./tasks/real/sshFileDownloadTask.js";
 import { MockSshFileDownloadTask } from "./tasks/mock/mockSshFileDownloadTask.js";
+import {
+  BackupCalibrationResultTask,
+  CALIBRATION_RESULT_ARCHIVE_PATH,
+  buildCalibrationArchiveFileName,
+} from "./tasks/real/backupCalibrationResultTask.js";
+import { MockBackupCalibrationResultTask } from "./tasks/mock/mockBackupCalibrationResultTask.js";
 
 class TestableSshFileDownloadTask extends SshFileDownloadTask {
   public params(params: ValueMap = {}): ValueMap {
@@ -4910,6 +4916,143 @@ describe("SshFileDownloadTask - Flow Integration", () => {
     assert.ok(flow.taskResults);
     assert.ok(flow.taskResults!["download"]);
     assert.equal((flow.taskResults!["download"] as Record<string, unknown>).done, true);
+    testEngine.destroy();
+  });
+});
+
+class TestableBackupCalibrationResultTask extends BackupCalibrationResultTask {
+  public params(params: ValueMap = {}): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+class MockZipCommandTask implements ITaskResolver {
+  async exec(): Promise<ValueMap> {
+    return { done: true, success: true, stdout: "", stderr: "", exitCode: 0 };
+  }
+}
+
+describe("BackupCalibrationResultTask", () => {
+  it("TC-BACKUP-CALIB-001: should override remote path and build alias-based local file name", () => {
+    const task = new TestableBackupCalibrationResultTask();
+    const params = task.params({
+      robotIp: "10.0.0.1",
+      robotAlias: "Robot-01",
+      localTargetDir: "/tmp/out",
+    });
+
+    assert.equal(params.remoteFilePath, CALIBRATION_RESULT_ARCHIVE_PATH);
+    assert.equal(params.remoteFilePath, "/tmp/formal_zone_backup.zip");
+    assert.equal(params.localFileName, "Robot-01_formal_zone.zip");
+    assert.equal(params.localTargetDir, "/tmp/out");
+    assert.equal(params.verifyChecksum, true);
+  });
+
+  it("TC-BACKUP-CALIB-002: should sanitize invalid characters in alias", () => {
+    assert.equal(
+      buildCalibrationArchiveFileName(' A/B:C*D? "E" ', "10.0.0.1"),
+      "A_B_C_D_E_formal_zone.zip"
+    );
+  });
+
+  it("TC-BACKUP-CALIB-003: should fall back to robot ip when alias is missing", () => {
+    const task = new TestableBackupCalibrationResultTask();
+    const params = task.params({
+      robotIp: "10.11.8.237",
+      localTargetDir: "/tmp",
+    });
+
+    assert.equal(params.localFileName, "10.11.8.237_formal_zone.zip");
+  });
+
+  it("TC-BACKUP-CALIB-004: should fall back to robot when alias and ip are missing", () => {
+    const task = new TestableBackupCalibrationResultTask();
+    const params = task.params({ localTargetDir: "/tmp" });
+
+    assert.equal(params.localFileName, "robot_formal_zone.zip");
+  });
+
+  it("TC-BACKUP-CALIB-005: mock task should return local path with alias", async () => {
+    const task = new MockBackupCalibrationResultTask();
+    const result = (await task.exec({
+      robotIp: "192.168.1.10",
+      robotAlias: "Alpha-7",
+      localTargetDir: "/home/user/backup",
+    })) as Record<string, unknown>;
+
+    assert.equal(result.done, true);
+    assert.equal(result.success, true);
+    assert.equal(
+      result.localFilePath,
+      pathJoin("/home/user/backup", "Alpha-7_formal_zone.zip")
+    );
+    assert.equal(result.integrityVerified, true);
+  });
+});
+
+describe("BackupCalibrationResultTask - Flow Integration", () => {
+  it("TC-BACKUP-CALIB-006: should compress then download with alias-based file name", async () => {
+    const registry = new ResolverRegistry();
+    registry.register("SshCommandTask", MockZipCommandTask);
+    registry.register(
+      "BackupCalibrationResultTask",
+      MockBackupCalibrationResultTask as unknown as TaskResolverClass
+    );
+
+    const objStore = new InMemoryObjectStore() as unknown as import("./services/objectStore.js").ObjectStore;
+    const sse = new SpySseManager() as unknown as SseManager;
+    const testEngine = new TaskFlowEngine(objStore, sse, registry);
+
+    const backupDag: FlowSpec = {
+      tasks: {
+        compress: {
+          requires: ["robotIp", "robotPort"],
+          provides: ["zip_done"],
+          resolver: {
+            name: "SshCommandTask",
+            params: {
+              robotIp: "robotIp",
+              robotPort: "robotPort",
+            },
+            results: { done: "zip_done" },
+          },
+        },
+        download: {
+          requires: ["robotIp", "robotPort", "robotAlias", "localTargetDir", "zip_done"],
+          provides: ["download_result", "download_local_path"],
+          resolver: {
+            name: "BackupCalibrationResultTask",
+            params: {
+              robotIp: "robotIp",
+              robotPort: "robotPort",
+              robotAlias: "robotAlias",
+              localTargetDir: "localTargetDir",
+            },
+            results: { done: "download_result", localFilePath: "download_local_path" },
+          },
+        },
+      },
+    };
+
+    const summary = await testEngine.createFlow("internal", backupDag, {
+      robotIp: "192.168.1.10",
+      robotPort: 22,
+      robotAlias: "Robot-01",
+      localTargetDir: "/tmp",
+    });
+
+    await waitForFlowComplete(testEngine, summary.id, 15000);
+
+    const flow = testEngine.getFlow(summary.id);
+    assert.ok(flow);
+    assert.equal(flow.state, "COMPLETED");
+    assert.equal(flow.taskStates["compress"], "COMPLETED");
+    assert.equal(flow.taskStates["download"], "COMPLETED");
+    const downloadResult = flow.taskResults!["download"] as Record<string, unknown>;
+    assert.equal(
+      downloadResult.localFilePath,
+      pathJoin("/tmp", "Robot-01_formal_zone.zip")
+    );
     testEngine.destroy();
   });
 });

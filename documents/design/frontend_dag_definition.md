@@ -254,6 +254,24 @@ input variables ──→ [transfer] ──→ [script_transfer] ──→ [upgr
 - `script_transfer` 节点将 `res/upgrade_bup.sh` 传输到机器人的 `/tmp/upgrade_bup.sh`，供后续 UpgradeBUPTask 使用
 - `wait_reconnect` 参数：`timeout: 180000`（等待 SSH 先断开再重连成功，单位 ms）
 
+#### backup-calibration-result（备份标定文件）
+
+两步流程：
+
+```
+input variables ──→ [compress (sudo zip)] ──→ [download (SFTP)] ──→ download_result
+```
+
+- 解析器：`SshCommandTask`, `BackupCalibrationResultTask`
+- 机器人选择：多机器人（每台机器人创建一个独立 flow）
+- 输入依赖：`robotIp`, `robotPort`, `robotAlias`, `localTargetDir`
+- 预期结果：`download_result`
+- `compress` 节点以 sudo 执行
+  `sh -c 'cd /opt/cosmos/etc/calib/calibration_result; rm -f /tmp/formal_zone_backup.zip; zip -r -q /tmp/formal_zone_backup.zip formal_zone'`，
+  命令内部使用 `;` 分隔，避免被 `SshCommandTask` 的 sudo 包装按 `&&` 拆分
+- `download` 节点将 `/tmp/formal_zone_backup.zip` 下载为 `{localTargetDir}/{Alias}_formal_zone.zip`
+- `robotAlias` 由 `useTasks.createTask` 从机器人数据注入；文件名会清洗非法字符，Alias 缺失时回退为机器人 IP
+
 ---
 
 ## 5. 调用方式

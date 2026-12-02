@@ -78,6 +78,13 @@ export { MockUpdateIotGatewayConfigTask } from "./mock/mockUpdateIotGatewayConfi
 export { SshFileDownloadTask } from "./real/sshFileDownloadTask.js";
 export type { SshFileDownloadParams, SshFileDownloadResult } from "./real/sshFileDownloadTask.js";
 export { MockSshFileDownloadTask } from "./mock/mockSshFileDownloadTask.js";
+export {
+  BackupCalibrationResultTask,
+  CALIBRATION_RESULT_DIR,
+  CALIBRATION_RESULT_ARCHIVE_PATH,
+  buildCalibrationArchiveFileName,
+} from "./real/backupCalibrationResultTask.js";
+export { MockBackupCalibrationResultTask } from "./mock/mockBackupCalibrationResultTask.js";
 export { TransferAppletEngineConfigTask } from "./real/transferAppletEngineConfigTask.js";
 export { MockTransferAppletEngineConfigTask } from "./mock/mockTransferAppletEngineConfigTask.js";
 export { DeployAppletEngineConfigTask } from "./real/deployAppletEngineConfigTask.js";

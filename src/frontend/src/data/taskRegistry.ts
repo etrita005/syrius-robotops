@@ -539,6 +539,43 @@ const DOWNLOAD_ALPHA2_MAP_DAG: DagDefinition = {
   },
 };
 
+const BACKUP_CALIBRATION_RESULT_DAG: DagDefinition = {
+  tasks: {
+    compress: {
+      requires: ["robotIp", "robotPort"],
+      resolver: {
+        name: "SshCommandTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+          commandTimeout: { value: 60000 },
+          sudo: { value: true },
+          sshCommand: {
+            value:
+              "sh -c 'cd /opt/cosmos/etc/calib/calibration_result; rm -f /tmp/formal_zone_backup.zip; zip -r -q /tmp/formal_zone_backup.zip formal_zone'",
+          },
+        },
+        results: { done: "zip_done" },
+      },
+      provides: ["zip_done"],
+    },
+    download: {
+      requires: ["robotIp", "robotPort", "robotAlias", "localTargetDir", "zip_done"],
+      resolver: {
+        name: "BackupCalibrationResultTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+          robotAlias: "robotAlias",
+          localTargetDir: "localTargetDir",
+        },
+        results: { done: "download_result" },
+      },
+      provides: ["download_result"],
+    },
+  },
+};
+
 const DEPLOY_APPLET_ENGINE_CONFIG_DAG: DagDefinition = {
   tasks: {
     transfer: {
@@ -1284,6 +1321,29 @@ export const TASK_REGISTRY: TaskRegistry = {
           defaultValue: "/tmp",
           description:
             "Directory on this machine where map.zip will be saved.",
+        },
+      },
+    },
+    {
+      type: "backup-calibration-result",
+      name: "Backup Calibration Result",
+      description:
+        "Backup the calibration_result/formal_zone directory from the selected robots to a local directory.",
+      robotSelection: {
+        mode: "multiple",
+        description:
+          "Select one or more target robots to back up their calibration result.",
+      },
+      dag: BACKUP_CALIBRATION_RESULT_DAG,
+      expectedResults: ["download_result"],
+      params: {
+        localTargetDir: {
+          type: "text",
+          label: "Local target directory",
+          required: true,
+          defaultValue: "/tmp",
+          description:
+            "Directory on this machine where <robot alias>_formal_zone.zip will be saved.",
         },
       },
     },
