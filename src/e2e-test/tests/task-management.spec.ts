@@ -123,8 +123,8 @@ test.describe("Task Management", () => {
     const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
 
-    // All 20 multi-robot task types should show "Multiple robots" (after Install Deb Package was added)
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(20);
+    // All 21 multi-robot task types should show "Multiple robots" (after Backup Calibration Result was added)
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
 
     // Verify the single-robot task type is present
     await expect(modal.getByText("Robot selection: Single robot")).toBeVisible();
@@ -263,8 +263,8 @@ test.describe("Task Management", () => {
     const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
 
-    // All 20 multi-robot task types should show "Multiple robots" (after Install Deb Package was added)
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(20);
+    // All 21 multi-robot task types should show "Multiple robots" (after Backup Calibration Result was added)
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
   });
 
   test("TC-E2E-TASK-013: Update IoT Gateway Config leads to multi-robot step 2", async ({
@@ -627,7 +627,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install App")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(20);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
   });
 
   test("TC-E2E-TASK-020: Install App leads to multi-robot step 2 then params step", async ({
@@ -692,7 +692,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Upgrade Alpha1.9 Movebase")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(20);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
   });
 
   test("TC-E2E-A19MB-002: Upgrade Alpha1.9 Movebase shows multi-robot selection", async ({
@@ -746,7 +746,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install Dragonball3 firmware")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(20);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
   });
 
   test("TC-E2E-DB3-003: Install Dragonball3 firmware leads to multi-robot step 2", async ({
@@ -838,7 +838,7 @@ test.describe("Install Deb Package", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install Deb Package", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(20);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
   });
 
   test("TC-E2E-DEB-003: Install Deb Package leads to robot selection and params step", async ({
@@ -933,7 +933,7 @@ test.describe("Update Algorithm Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Update Algorithm Config", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(20);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
   });
 
   test("TC-E2E-UAC-002: Update Algorithm Config selection leads to multi-robot step 2", async ({
@@ -1038,7 +1038,7 @@ test.describe("Blackbox Log Collection", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Collect BlackBox Logs")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(20);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
   });
 
   test("TC-E2E-BBL-002: full wizard flow completes and result details show the S3 link", async ({
@@ -1317,7 +1317,7 @@ test.describe("Robot Power Tasks", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Shutdown Robots", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(20);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
 
     await modal.getByText("Shutdown Robots", { exact: true }).click();
     await appPage.waitForTimeout(300);
@@ -1382,6 +1382,180 @@ test.describe("Robot Power Tasks", () => {
     ).toHaveCount(1, { timeout: 15000 });
     await expect(
       appPage.locator("tr").filter({ hasText: "Reboot Robots" }).first()
+    ).toContainText("Success", { timeout: 30000 });
+  });
+});
+
+test.describe("Backup Calibration Result", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let solutionId: string;
+
+  test.beforeAll(async ({ apiURL }) => {
+    const meta = await createSolutionViaAPI(
+      apiURL,
+      "Calibration Backup Test Solution",
+      "E2E calibration backup test",
+    );
+    solutionId = meta.id;
+    await addRobotViaAPI(apiURL, solutionId, "192.168.1.10");
+    await addRobotViaAPI(apiURL, solutionId, "192.168.1.11");
+  });
+
+  test.afterAll(async ({ apiURL }) => {
+    await deleteSolutionViaAPI(apiURL, solutionId).catch(() => {});
+  });
+
+  test("TC-E2E-BACKUP-CALIB-001: task type appears with multi-robot selection", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "Calibration Backup Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await expect(modal.getByText("Backup Calibration Result")).toBeVisible();
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+
+    // Close modal to avoid stale state in next test
+    await appPage.keyboard.press("Escape");
+    await appPage.waitForTimeout(500);
+  });
+
+  test("TC-E2E-BACKUP-CALIB-002: flow can be created via API", async ({
+    appPage,
+    apiURL,
+  }) => {
+    const response = await appPage.evaluate(async (url) => {
+      const res = await fetch(`${url}/api/flows`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "user",
+          dag: {
+            tasks: {
+              compress: {
+                requires: ["robotIp", "robotPort"],
+                provides: ["zip_done"],
+                resolver: {
+                  name: "SshCommandTask",
+                  params: {
+                    robotIp: "robotIp",
+                    robotPort: "robotPort",
+                    commandTimeout: { value: 60000 },
+                    sudo: { value: true },
+                    sshCommand: {
+                      value:
+                        "sh -c 'cd /opt/cosmos/etc/calib/calibration_result; rm -f /tmp/formal_zone_backup.zip; zip -r -q /tmp/formal_zone_backup.zip formal_zone'",
+                    },
+                  },
+                  results: { done: "zip_done" },
+                },
+              },
+              download: {
+                requires: ["robotIp", "robotPort", "robotAlias", "localTargetDir", "zip_done"],
+                provides: ["download_result"],
+                resolver: {
+                  name: "BackupCalibrationResultTask",
+                  params: {
+                    robotIp: "robotIp",
+                    robotPort: "robotPort",
+                    robotAlias: "robotAlias",
+                    localTargetDir: "localTargetDir",
+                  },
+                  results: { done: "download_result" },
+                },
+              },
+            },
+          },
+          input: {
+            solutionId: "test-sol",
+            robotIds: [],
+            taskName: "Backup Calibration Result",
+            robotIp: "192.168.1.10",
+            robotPort: 22,
+            robotAlias: "Robot-01",
+            localTargetDir: "/tmp",
+          },
+          expectedResults: ["download_result"],
+        }),
+      });
+      return { status: res.status, body: await res.json() };
+    }, apiURL);
+
+    assert.equal(response.status, 201);
+    assert.ok(response.body.id);
+    assert.equal(response.body.state, "RUNNING");
+  });
+
+  test("TC-E2E-BACKUP-CALIB-003: local target directory defaults to /tmp", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "Calibration Backup Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await modal.getByText("Backup Calibration Result", { exact: true }).first().click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByLabel("Select 192.168.1.10").check();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    const localTargetDirInput = modal.locator("#param-localTargetDir");
+    await expect(localTargetDirInput).toBeVisible();
+    await expect(localTargetDirInput).toHaveValue("/tmp");
+
+    // Close modal to avoid stale state in next test
+    await appPage.keyboard.press("Escape");
+    await appPage.waitForTimeout(500);
+  });
+
+  test("TC-E2E-BACKUP-CALIB-004: batch backup creates one flow per robot", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "Calibration Backup Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await modal.getByText("Backup Calibration Result", { exact: true }).first().click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByLabel("Select all robots").check();
+    await expect(modal.getByText("2 robots selected")).toBeVisible();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByRole("button", { name: "Create" }).click();
+    await appPage.waitForTimeout(1000);
+
+    // One flow is created per selected robot.
+    await expect(
+      appPage.locator("tr").filter({ hasText: "Backup Calibration Result" })
+    ).toHaveCount(2, { timeout: 15000 });
+    await expect(
+      appPage.locator("tr").filter({ hasText: "Backup Calibration Result" }).first()
     ).toContainText("Success", { timeout: 30000 });
   });
 });

@@ -19,6 +19,7 @@ export interface SshFileDownloadParams {
   sshPassword: string;
   remoteFilePath: string;
   localTargetDir: string;
+  localFileName?: string;
   verifyChecksum?: boolean;
   checksumAlgorithm?: "sha256" | "md5";
 }
@@ -226,6 +227,7 @@ export class SshFileDownloadTask extends BaseTask {
       sshPassword: (params.sshPassword as string) ?? SSH_PASSWORD,
       remoteFilePath: params.remoteFilePath as string,
       localTargetDir: params.localTargetDir as string,
+      localFileName: params.localFileName as string | undefined,
       verifyChecksum: (params.verifyChecksum as boolean) ?? true,
       checksumAlgorithm: (params.checksumAlgorithm as "sha256" | "md5") ?? "sha256",
     };
@@ -240,7 +242,7 @@ export class SshFileDownloadTask extends BaseTask {
     const timeout = downloadParams.timeout!;
     const algorithm = downloadParams.checksumAlgorithm!;
     const remotePath = downloadParams.remoteFilePath;
-    const fileName = pathPosix.basename(remotePath);
+    const fileName = downloadParams.localFileName ?? pathPosix.basename(remotePath);
     const localFilePath = pathJoin(downloadParams.localTargetDir, fileName);
 
     await mkdir(downloadParams.localTargetDir, { recursive: true });

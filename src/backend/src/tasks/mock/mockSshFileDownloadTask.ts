@@ -11,7 +11,7 @@ export class MockSshFileDownloadTask extends SshFileDownloadTask {
   protected override async onExec(params: ValueMap): Promise<ValueMap> {
     const downloadParams = this.buildParams(params);
 
-    const fileName = pathPosix.basename(downloadParams.remoteFilePath);
+    const fileName = downloadParams.localFileName ?? pathPosix.basename(downloadParams.remoteFilePath);
     const localFilePath = pathJoin(downloadParams.localTargetDir, fileName);
 
     this.log.info({ remoteFilePath: downloadParams.remoteFilePath, localTargetDir: downloadParams.localTargetDir }, 'Simulating file download (mock)');
