@@ -202,6 +202,7 @@ export function useTasks(solutionId: string | null) {
         deviceId?: string;
         robotIp: string;
         robotPort: number;
+        robotAlias?: string;
       }
 
       const targets: CreateTarget[] = [];
@@ -214,6 +215,7 @@ export function useTasks(solutionId: string | null) {
           robotIp: robotAddr.address,
           robotPort: robotAddr.port ?? 22,
           deviceId: "",
+          robotAlias: robotAddr.alias,
         });
       }
 
@@ -230,6 +232,7 @@ export function useTasks(solutionId: string | null) {
           taskName: taskType.name,
           robotIp: target.robotIp,
           robotPort: target.robotPort,
+          robotAlias: target.robotAlias ?? "",
           deviceId: target.deviceId ?? "",
           ...params,
         };
