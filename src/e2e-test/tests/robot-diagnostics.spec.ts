@@ -24,9 +24,9 @@ async function mockSocket(page: Page) {
   return connections;
 }
 
-function send(route: WebSocketRoute, topic: string, id: number, timestamp: number, ranges: unknown[]) {
+function send(route: WebSocketRoute, topic: string, id: number, timestamp: number, ranges: unknown[], intensities: number[] = []) {
   const body = topic === sonar ? { timstammp: timestamp, range: ranges[0] }
-    : { timestamp, laser_points: ranges.map((range) => ({ range })) };
+    : { timestamp, laser_points: ranges.map((range, index) => ({ range, intensity: intensities[index] })) };
   route.send(JSON.stringify({ op: "publish", topic, msg: { id: { instance_id: id, device_id: 0 }, ...body } }));
 }
 
@@ -104,7 +104,7 @@ test.describe("Robot diagnostics with Mock WebSocket", () => {
     await expect(withoutThingId).toHaveAccessibleName(heading);
   });
 
-  test("TC-DIAG-003/004/006: window aggregation, raw timestamp, extra instances, stop and restart", async ({ page: appPage }) => {
+  test("TC-DIAG-003/004/006/007: filtered window aggregation and raw counts", async ({ page: appPage }) => {
     const connections = await mockSocket(appPage);
     const dialog = await openDiagnostics(appPage);
     const start = dialog.getByRole("button", { name: "Start", exact: true });
@@ -134,40 +134,84 @@ test.describe("Robot diagnostics with Mock WebSocket", () => {
     first.send("{");
     first.send(JSON.stringify({ op: "advertise", topic: sonar }));
     send(first, laser, 0, time, [1, 2, null, "100", -1]);
-    send(first, laser, 0, time + 1, [0, 4]);
+    send(first, laser, 0, time + 1, [0, 4, 0.000001, 90, 95, 100], [3, 3, 3, -1, 2, 0]);
     send(first, laser, 1, time + 0.1, [12]);
-    send(first, lineLaser, 0, time + 2.25, [7, 8]);
-    send(first, sonar, 0, time + 1.5, [0.7]);
+    send(first, lineLaser, 0, time + 2.25, [7, 8, 500, 0], [-2, 3, 2, 3]);
+    send(first, lineLaser, 1, time + 2.25, [0, 600], [3, -1]);
+    send(first, sonar, 0, time + 1.5, [0]);
     send(first, sonar, 0, time + 1.25, [0.2]);
     send(first, sonar, 9, time + 1.75, [0.9]);
 
     await appPage.clock.runFor(2499);
-    await expect(row("LiDAR", 0)).toHaveText(["Instance 0", "—", "—"]);
+    await expect(row("LiDAR", 0)).toHaveText(["Instance 0", "—", "—", "0"]);
     await appPage.clock.runFor(1);
-    await expect(row("LiDAR", 0)).toHaveText(["Instance 0", "0", "4"]);
-    await expect(row("LiDAR", 1)).toHaveText(["Instance 1", "12", "12"]);
-    await expect(row("Line LiDAR", 0)).toHaveText(["Instance 0", "7", "8"]);
-    await expect(row("Sonar", 0)).toHaveText(["Instance 0", "0.2", "0.7"]);
-    await expect(row("Sonar", 7)).toHaveText(["Instance 7", "—", "—"]);
-    await expect(row("Sonar", 9)).toHaveText(["Instance 9", "0.9", "0.9"]);
+    await expect(row("LiDAR", 0)).toHaveText(["Instance 0", "0.000001", "4", "11"]);
+    await expect(row("LiDAR", 1)).toHaveText(["Instance 1", "12", "12", "1"]);
+    await expect(row("Line LiDAR", 0)).toHaveText(["Instance 0", "7", "8", "4"]);
+    await expect(row("Line LiDAR", 1)).toHaveText(["Instance 1", "—", "—", "2"]);
+    await expect(row("Sonar", 0)).toHaveText(["Instance 0", "0", "0.2", "2"]);
+    await expect(row("Sonar", 7)).toHaveText(["Instance 7", "—", "—", "0"]);
+    await expect(row("Sonar", 9)).toHaveText(["Instance 9", "0.9", "0.9", "1"]);
     await expect(latest).toContainText((time + 1.75).toFixed(3));
 
     await appPage.clock.runFor(2500);
-    await expect(row("Sonar", 9)).toHaveText(["Instance 9", "—", "—"]);
+    await expect(row("Sonar", 9)).toHaveText(["Instance 9", "—", "—", "0"]);
+    await expect(row("LiDAR", 0)).toHaveText(["Instance 0", "—", "—", "0"]);
     await expect(latest).toContainText("—");
     send(first, sonar, 0, time + 3, [0.5]);
     await appPage.clock.runFor(2500);
-    await expect(row("Sonar", 0)).toHaveText(["Instance 0", "0.5", "0.5"]);
+    await expect(row("Sonar", 0)).toHaveText(["Instance 0", "0.5", "0.5", "1"]);
     send(first, sonar, 0, time + 4, [0.3]);
     await stop.click();
     await expect.poll(() => connections[0].closed).toBe(true);
     await appPage.clock.runFor(2500);
-    await expect(row("Sonar", 0)).toHaveText(["Instance 0", "0.5", "0.5"]);
+    await expect(row("Sonar", 0)).toHaveText(["Instance 0", "0.5", "0.5", "1"]);
     await expect(latest).toContainText((time + 3).toFixed(3));
     await start.click();
-    await expect(row("Sonar", 0)).toHaveText(["Instance 0", "—", "—"]);
+    await expect(row("Sonar", 0)).toHaveText(["Instance 0", "—", "—", "0"]);
     await expect(row("Sonar", 9)).toHaveCount(0);
     await expect(latest).toContainText("—");
+  });
+
+  test("TC-DIAG-008: independent, validated LiDAR filters", async ({ page: appPage }) => {
+    const connections = await mockSocket(appPage);
+    const dialog = await openDiagnostics(appPage);
+    const start = dialog.getByRole("button", { name: "Start", exact: true });
+    const group = (name: string) => dialog.getByRole("group", { name: `${name} filters`, exact: true });
+    const filter = (groupName: string, field: string) => group(groupName).getByRole("spinbutton", { name: field, exact: true });
+    for (const name of ["LiDAR", "Line LiDAR"]) {
+      await expect(filter(name, "Min Range (m)")).toHaveValue("0.000001");
+      await expect(filter(name, "Excluded Intensity Min")).toHaveValue("-1");
+      await expect(filter(name, "Excluded Intensity Max")).toHaveValue("2.0");
+    }
+    const minRange = filter("LiDAR", "Min Range (m)");
+    await minRange.fill("");
+    await expect(start).toBeDisabled();
+    await minRange.fill("-1");
+    await expect(start).toBeDisabled();
+    await minRange.fill("4");
+    await filter("LiDAR", "Excluded Intensity Min").fill("3");
+    await expect(start).toBeDisabled();
+    await filter("LiDAR", "Excluded Intensity Max").fill("4");
+    await expect(start).toBeEnabled();
+    await appPage.clock.install();
+    await appPage.clock.pauseAt(new Date(Date.now() + 1000));
+    await start.click();
+    await expect.poll(() => connections[0]?.commands.length).toBe(3);
+    for (const name of ["LiDAR", "Line LiDAR"]) {
+      for (const field of ["Min Range (m)", "Excluded Intensity Min", "Excluded Intensity Max"]) {
+        await expect(filter(name, field)).toBeDisabled();
+      }
+    }
+    for (const topic of [laser, lineLaser]) send(connections[0].route, topic, 0, time, [1, 4, 6, 7, 8], [5, 5, 2, 3, 4]);
+    await appPage.clock.runFor(1000);
+    const cells = (name: string) => dialog.getByRole("rowgroup", { name, exact: true }).getByRole("row")
+      .filter({ has: appPage.getByRole("cell", { name: "Instance 0", exact: true }) }).getByRole("cell");
+    await expect(cells("LiDAR")).toHaveText(["Instance 0", "4", "6", "5"]);
+    await expect(cells("Line LiDAR")).toHaveText(["Instance 0", "1", "8", "5"]);
+    await dialog.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(minRange).toBeEnabled();
+    await expect(cells("LiDAR")).toHaveText(["Instance 0", "4", "6", "5"]);
   });
 
   test("TC-DIAG-005: disconnect retains results, retry and close release the socket", async ({ page: appPage }) => {

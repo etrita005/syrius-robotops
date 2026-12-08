@@ -4,6 +4,7 @@
 
 - 提供前端可直接调用的 KV 读写能力，支持对象型数据存取、删除，底层基于内存 LRU 策略做容量淘汰
 - 支持单 Key 独立生命周期配置，每条缓存数据可自定义不同 TTL 过期时长，超时自动失效清理
+- 支持按 Key 选择 TTL 到期仅淘汰数据值、保留注册与调度；机器人信息使用此模式，显式删除仍执行完整清理。
 - 缓存数据全部内存托管，无需部署 Redis、无需部署消息队列，轻量化无中间件依赖
 - MemStore 为独立模块，不与任何业务项目耦合；模块不实现单例模式，由调用者决定实例化方式
 
@@ -37,7 +38,7 @@
 - 事件参数至少包含触发事件的 cache 完整信息（key、value、properties、context、config 等）
 - onCreated：cache 创建时触发
 - onUpdate：周期刷新、预到期刷新、缓存未命中刷新、手动触发刷新时触发（表示"刷新请求"）
-- onDeleted：cache 因 TTL 过期或被显式删除时触发
+- onDeleted：cache 被显式删除或因 TTL 过期而清除注册时触发；仅值失效不触发。
 - 在创建 MemStore 实例时，调用者需传入实现 CacheEventHandler 接口的类实例
 - MemStore 在工作过程中，当 cache 产生事件时，调用该实例对应的方法
 - updateCache（由 handler 调用写回数据时）触发 onValueChanged 事件，由调用者决定如何处理（如 SSE 广播），不触发 onUpdate 方法

@@ -122,9 +122,9 @@
 |------|-------|
 | Priority | High |
 | Precondition | A solution exists |
-| Input | `POST /api/solutions/{id}/export` with `{ destinationPath: "/tmp" }` |
+| Input | `POST /api/solutions/{id}/export` |
 | Expected Status | 200 |
-| Expected Response | `{ filePath: "/path/to/export.zip" }` |
+| Expected Response | `application/zip` attachment containing `meta.json` and solution resources |
 
 ## TC-SOL-013: Import Solution
 
@@ -132,10 +132,14 @@
 |------|-------|
 | Priority | High |
 | Precondition | A valid ZIP archive exists |
-| Input | `POST /api/solutions/import` with `{ zipPath: "/path/to/archive.zip", targetPath: "v1/solutions/{newId}" }` |
+| Input | `POST /api/solutions/import` with multipart `file` and `conflictResolution` |
 | Expected Status | 200 |
-| Expected Response | `{ ok: true }` |
+| Expected Response | `{ ok: true, solution, warnings }` |
 | Postcondition | New solution appears in listing |
+
+**TC-E2E-SOL-008:** Download a solution ZIP in Chromium and import that exact file as a copy. Verify that the copy has a different ID, retains the description and robot address and SSH port, and leaves the original unchanged.
+
+**TC-SOL-EXP-008:** Attempt to overwrite an existing solution with a ZIP whose `meta.json` is valid but whose robot JSON is malformed. Expect `IMPORT_INVALID_ARCHIVE` and verify that the original metadata and robot remain unchanged.
 
 ## TC-SOL-014: Duplicate Solution ID
 

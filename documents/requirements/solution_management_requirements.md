@@ -569,6 +569,7 @@ TaskFlowEngine 持久化的 `user` 类型任务（Flow）数据 Schema：
 - 机器人动态信息（model、robotSn、thingsId 等）由后端通过 SSH 协议从机器人实时获取，存入 mem_store 缓存层。
 - mem_store 缓存 key 格式为 `robot:{solutionId}/{robotId}`，TTL=5 分钟，cron 自动刷新间隔=3 分钟。
 - 缓存 miss 时（首次访问或 TTL 过期），mem_store 自动触发 DAG（SSH 连接 + 命令执行）刷新缓存。
+- 机器人信息的 5 分钟 TTL 只决定数据是否有效，不决定是否重试。后端加载解决方案的机器人后，保持每 180 秒触发后台刷新，不因连续失败延长间隔或停止；列表打开期间，前端保持每 30 秒查询，包含首次请求失败后的自动恢复。显式删除机器人或清理解决方案时停止相应后台调度。
 - 前端首次通过 `GET /api/solutions/:solutionId/robots/info` 获取全量数据，之后通过统一 SSE 端点 `GET /api/sse` 接收所有机器人 `memstore/entry-current`（连接时初始推送）、`memstore/entry-updated`（运行时更新）、`memstore/entry-deleted`（缓存删除）事件。前端按 key 过滤需要关心的机器人事件。
 - 当后端 SSH 获取失败或缓存尚未就绪时，前端使用 `generateMockRobotInfo()` 生成兜底数据。`enrichRobotFromBackend` 函数优先使用后端返回的 basicInfo，缺失字段用 mock 数据补充。
 - 服务重启后 mem_store 为空，首次访问自动触发 DAG 回填，无需手动恢复。

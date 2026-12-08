@@ -284,24 +284,33 @@ export class SolutionService {
     conflictResolution: "overwrite" | "rename" | "cancel"
   ): Promise<{ ok: boolean; solution: SolutionMeta; warnings: string[] }> {
     const { default: AdmZip } = await import("adm-zip");
-    const zip = new AdmZip(zipBuffer);
-    const entries = zip.getEntries();
-
-    const jsonEntries = entries.filter(
-      (e) => !e.isDirectory && e.entryName.endsWith(".json")
-    );
+    let jsonEntries: Array<{ entryName: string; content: Record<string, unknown> }>;
+    try {
+      jsonEntries = new AdmZip(zipBuffer).getEntries()
+        .filter((entry) => !entry.isDirectory && entry.entryName.endsWith(".json"))
+        .map((entry) => {
+          const content = JSON.parse(entry.getData().toString("utf-8"));
+          if (content === null) throw new ImportInvalidArchiveError();
+          return { entryName: entry.entryName, content };
+        });
+    } catch {
+      throw new ImportInvalidArchiveError();
+    }
 
     const metaEntry = jsonEntries.find((e) =>
       e.entryName.match(/(^|\/)meta\.json$/)
     );
-    if (!metaEntry) {
+    const rootPrefix = findCommonPrefix(jsonEntries.map((e) => e.entryName));
+    const metadata = metaEntry?.content;
+    if (!metadata || metaEntry.entryName !== `${rootPrefix}meta.json` ||
+        typeof metadata.id !== "string" || !SAFE_ID_RE.test(metadata.id) ||
+        typeof metadata.name !== "string" || !metadata.name.trim() ||
+        !["overwrite", "rename", "cancel"].includes(conflictResolution)) {
       throw new ImportInvalidArchiveError();
     }
 
-    const meta = JSON.parse(metaEntry.getData().toString("utf-8")) as SolutionMeta;
+    const meta = metadata as unknown as SolutionMeta;
     let solutionId: string = meta.id;
-
-    const rootPrefix = findCommonPrefix(jsonEntries.map((e) => e.entryName));
 
     const exists = await this.obs.exists(`v1/solutions/${solutionId}/meta`);
     if (exists) {
@@ -321,14 +330,15 @@ export class SolutionService {
     const artifactRefs: Array<{ artifactId: string }> = [];
 
     for (const entry of jsonEntries) {
-      const content = JSON.parse(entry.getData().toString("utf-8"));
+      if (entry === metaEntry) continue;
+      const { content } = entry;
 
       const relativePath = entry.entryName
         .replace(/\.json$/, "")
         .slice(rootPrefix.length);
       const objectPath = `v1/solutions/${solutionId}/${relativePath}`;
 
-      if (content.artifactId && content.purpose) {
+      if (typeof content.artifactId === "string" && content.artifactId && content.purpose) {
         artifactRefs.push({ artifactId: content.artifactId });
       }
 

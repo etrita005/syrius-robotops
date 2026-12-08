@@ -14,24 +14,14 @@
 
 ## 状态和聚合
 
+LiDAR 和 Line LiDAR 从 `msg.laser_points[*].intensity` 读取强度。按 `(topic, instance_id)` 先累加原始样本数，再用各类别独立阈值过滤 Range 极值。只有有限数值的 Intensity 命中排除区间时才滤除，避免旧报文缺少强度时丢失有效距离。Sonar 有 `range` 字段的帧计 1，极值沿用基础 Range 校验。即使整帧被滤掉，采样计数和最新时间戳仍独立更新。
+
 空闲 → 连接中 → 采集中 → 已结束或连接失败。10 秒未建连则提示失败。连接打开时开始计时，对每帧在线聚合，不存点云。以单调时钟判断周期边界，定时器延迟时不合并周期；同一设备的 Range 跨帧合并。时间戳取本周期最后收到的有效传感器帧的值，固定保留三位小数，原样显示，不转换为 UTC 或本地时间。每周期替换结果，实际实例行在本次开始到结束之间保留。结束或异常丢弃未完成窗口并停止计时、关闭连接；新会话忽略旧连接事件。离开组件时执行同样清理。
 
 ## UI/UX
 
 [诊断浮窗线框图](../ui-ux/solution-management/robots/06_robot_diagnostics.png)
 
-沿用 Carbon 的大号、可滚动浮窗和可键盘操作的 Tab。标题依次显示 `Diagnostics`、机器人名称（列表别名）、IP 或主机名（不含 SSH 端口），以及有值时的 `ThingId`。关闭按钮与 Tab 分离。控制区由 `Acquisition period (s)` 输入、`Start`、`Stop` 及状态组成，窄屏允许换行。按类别预置 `instance_id` 为 `0` 到 `数量 - 1` 的行，额外实例也按数值排序展示；没有预期也没有实际实例时不展示空组。表列为 `Sensor` / `Min Range (m)` / `Max Range (m)`。界面文案全部使用英文。
+沿用 Carbon 的大号、可滚动浮窗和可键盘操作的 Tab。标题依次显示 `Diagnostics`、机器人名称（列表别名）、IP 或主机名（不含 SSH 端口），以及有值时的 `ThingId`。关闭按钮与 Tab 分离。控制区由 `Acquisition period (s)` 输入、`Start`、`Stop` 及状态组成，窄屏允许换行。按类别预置 `instance_id` 为 `0` 到 `数量 - 1` 的行，额外实例也按数值排序展示；没有预期也没有实际实例时不展示空组。表列为 `Sensor` / `Min Range (m)` / `Max Range (m)` / `Samples Received`。界面文案全部使用英文。
 
-```text
-Robot actions: [power icon] [restart icon] [Diagnostics] …
-┌─ Diagnostics · AGV-01 · 192.168.1.101 · ThingId: M000000000000 [×] ┐
-│ [LiDAR / Sonar Obstacle Detection]                                 │
-│ Acquisition period (s) [ 1 ]  [Start] [Stop]     Collecting        │
-│ Latest sensor data timestamp: 1800000001.750                          │
-│ Sensor                      Min Range (m)   Max Range (m)          │
-│ LiDAR (expected 2)                                                  │
-│ Instance 0                         0.40              2.50          │
-│ Instance 1                            —                 —           │
-│ … Line LiDAR / Sonar                                                │
-└─────────────────────────────────────────────────────────────────────┘
-```
+两个英文滤波区分别为 `LiDAR filters` 和 `Line LiDAR filters`，各含 `Min Range (m)`、`Excluded Intensity Min` 和 `Excluded Intensity Max`。字段在宽屏并排、窄屏换行；配置错误就地提示，`Start` 禁用。无样本显示 `0`，即使极值为 `—` 也仍可显示非零计数。

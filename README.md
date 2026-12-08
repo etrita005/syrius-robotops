@@ -323,9 +323,9 @@ Tests are organized by business module, mapping to `documents/test/` test cases:
 
 | Test Suite | File | Tests | Test Case IDs |
 |-----------|------|-------|--------------|
-| Solution Management | `tests/solution-management.spec.ts` | 7 | TC-E2E-SOL-001 ~ 007 |
-| Robot Management | `tests/robot-management.spec.ts` | 17 | TC-E2E-ROB-001 ~ 012, power control 013 ~ 017 |
-| Robot Diagnostics | `tests/robot-diagnostics.spec.ts` | 4 | TC-DIAG-001 ~ 006 |
+| Solution Management | `tests/solution-management.spec.ts` | 8 | TC-E2E-SOL-001 ~ 008, including ZIP download and re-import |
+| Robot Management | `tests/robot-management.spec.ts` | 18 | TC-E2E-ROB-001 ~ 018, including power control and automatic list recovery |
+| Robot Diagnostics | `tests/robot-diagnostics.spec.ts` | 5 | TC-DIAG-001 ~ 008 |
 | Task Management | `tests/task-management.spec.ts` | 42 | TC-E2E-TASK-001 ~ 022, AE/GGR3/DB3/UAC/BBL suites |
 | Artifact Management | `tests/artifact-management.spec.ts` | 5 | TC-E2E-ART-001 ~ 005 |
 | System Logs | `tests/system-logs.spec.ts` | 7 | TC-E2E-SL-001 ~ 007 |
@@ -343,7 +343,7 @@ Shared fixtures and API utility helpers are in `fixtures/test-fixture.ts`.
 | Cross-Module | TC-CROSS-001 ~ TC-CROSS-005 | Solution delete → refCount decrement, clone → refCount increment |
 | Blackbox Log Collection | TC-BBL-* | Protocol helpers, region config, task validation, mock result, flow integration, registration |
 | Robot Power Control | TC-PWR-001 ~ TC-PWR-013 | Shutdown (D-Bus) and reboot commands, validation, failure tolerance (all failures ignored), `RobotPowerService`, REST endpoint, batch DAGs |
-| Robot Diagnostics | [TC-DIAG-001 ~ 006](documents/test/robot_diagnostics_test_cases.md) | Model-specific instances, mocked WebSocket, window stats, stop/retry/close |
+| Robot Diagnostics | [TC-DIAG-001 ~ 008](documents/test/robot_diagnostics_test_cases.md) | Model-specific instances, mocked WebSocket, range and intensity filters, raw sample counts, stop/retry/close |
 | E2E (Playwright) | TC-E2E-SOL/ROB/TASK/ART/SL/CROSS/BBL | 84 browser-based tests against mock backend |
 
 Test case documents: `documents/test/solution_management_test_cases.md`, `documents/test/artifact_management_test_cases.md`, `documents/test/task_flow_engine_test_cases.md`, `documents/test/cross_module_test_cases.md`, `documents/test/blackbox_log_collection_test_cases.md`, `documents/test/robot_power_control_test_cases.md`
@@ -383,6 +383,8 @@ The generated manual covers 7 chapters organized by module:
 Each section includes a full-page screenshot with a descriptive caption explaining the interface and workflows.
 
 ### Robot Diagnostics
+
+LiDAR and Line LiDAR have separate minimum range and excluded intensity settings. By default, points below `0.000001` m or with intensity in `[-1, 2.0]` are excluded from Min/Max. `Samples Received` counts all incoming points before filtering (one sample per Sonar range message) and resets every acquisition period.
 
 In the Robots list or grid, click **Diagnostics** next to the power buttons. The dialog title shows the robot name (Alias), IP address or hostname, and ThingId when available. In **LiDAR / Sonar Obstacle Detection**, set the acquisition period (default: 1 second) and click **Start**. The window shows each instance's minimum and maximum Range in meters and the timestamp of the most recently received sensor frame, shown exactly as provided by the sensor with three decimal places (not converted to UTC). Click **Stop** to preserve the last displayed result; starting again clears it. The browser must be able to reach the robot's `ws://<host>:10081` on the trusted local network. HTTPS deployments usually block this insecure WebSocket connection.
 

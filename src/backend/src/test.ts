@@ -3473,6 +3473,24 @@ describe("SolutionService - Import/Export", () => {
     );
   });
 
+  it("TC-SOL-EXP-008: malformed ZIP content must not replace an existing solution", async () => {
+    const { solutionService, objStore } = createEnhancedTestServices();
+    const id = "invalid-overwrite";
+    await solutionService.create({ id, name: "Existing" });
+    const robotPath = `v1/solutions/${id}/robots/robot-1`;
+    const robot = { id: "robot-1", alias: "Original" };
+    await objStore.putJson(robotPath, robot);
+
+    const { default: AdmZip } = await import("adm-zip");
+    const zip = new AdmZip();
+    zip.addFile("meta.json", Buffer.from(JSON.stringify({ id, name: "Replacement" })));
+    zip.addFile("robots/robot-2.json", Buffer.from("{"));
+
+    await assert.rejects(() => solutionService.importFromBuffer(zip.toBuffer(), "overwrite"), { code: "IMPORT_INVALID_ARCHIVE" });
+    assert.equal((await solutionService.get(id)).name, "Existing");
+    assert.deepEqual(await objStore.getJson(robotPath), robot);
+  });
+
   it("TC-SOL-EXP-005: should reject ZIP without meta.json", async () => {
     const { solutionService } = createEnhancedTestServices();
     const { default: AdmZip } = await import("adm-zip");
@@ -4159,6 +4177,52 @@ describe("RobotService - MemStore & TaskFlow Integration", () => {
 
     robotService.sseManager.removeClient("test-client");
     cleanup({ robotService, engine });
+  });
+  it("TC-INT-011: expired robot info keeps retrying until the robot is removed", { timeout: 8000 }, async (t) => {
+    const services = createIntegrationServices();
+    const { solutionService, robotService, engine } = services;
+    t.after(() => cleanup(services));
+    const store = robotService.memStore;
+    let attempts = 0;
+    let online = false;
+    const actualCreateFlow = engine.createFlow.bind(engine);
+    t.mock.method(engine, "createFlow", async (...args: Parameters<TaskFlowEngine["createFlow"]>) => {
+      attempts++;
+      if (!online) throw new Error("Mock robot offline");
+      return actualCreateFlow(...args);
+    });
+    const solution = await solutionService.create({ name: "Offline recovery" });
+    const robot = await robotService.create(solution.id, { address: "192.0.2.18" });
+    const key = buildRobotInfoKey(solution.id, robot.id);
+    const swKey = `${key}/sw`;
+    const events: string[] = [];
+    robotService.sseManager.addClient({ id: "recovery-client", controller: {
+      enqueue: (data: Uint8Array) => events.push(new TextDecoder().decode(data)),
+    } as unknown as ReadableStreamDefaultController });
+    t.after(() => robotService.sseManager.removeClient("recovery-client"));
+
+    store.updateConfig(key, { ttlMs: 25, cron: "*/1" });
+    store.updateConfig(swKey, { ttlMs: 25, cron: "*/1" });
+    await sleep(50);
+    assert.equal(store.getCacheMeta(key)?.payload, undefined);
+    assert.equal(store.getCacheMeta(swKey)?.payload, undefined);
+    assert.equal(store.getCacheMeta(key)?.config.retainOnExpire, true);
+    assert.equal(store.getCacheMeta(swKey)?.config.retainOnExpire, true);
+    const initialAttempts = attempts;
+    for (let i = 0; i < 75 && attempts <= initialAttempts; i++) await sleep(20);
+    assert.ok(attempts > initialAttempts, "The scheduler must retry after expiration without any list query");
+    assert.equal(events.some((event) => event.includes("memstore/entry-deleted")), false);
+
+    online = true;
+    const flow = await waitForInternalFlow(engine);
+    assert.equal((await waitForFlowComplete(engine, flow.id)).state, "COMPLETED");
+    assert.ok(events.some((event) => event.includes("memstore/entry-updated") && event.includes(key)));
+    await robotService.remove(solution.id, robot.id);
+    assert.equal(store.getCacheMeta(key), undefined);
+    assert.equal(store.getCacheMeta(swKey), undefined);
+    const attemptsAtRemoval = attempts;
+    await sleep(1100);
+    assert.equal(attempts, attemptsAtRemoval);
   });
 });
 

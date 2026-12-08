@@ -267,7 +267,7 @@ async function run(browser: Browser) {
   const diagnostics = p.getByRole("dialog", { name: /^Diagnostics/ });
   await diagnostics.waitFor();
   await capture(p, shot("Robot Diagnostics",
-    "Click Diagnostics beside the power controls. The title shows the robot name (Alias), IP address or hostname, and ThingId when available. Set the period and click Start to see each sensor's Min/Max Range and the raw timestamp of the most recently received sensor frame, fixed to three decimal places (not converted to UTC). Click Stop to retain the displayed results; click Start again to clear them and start a new collection. The browser needs access to the robot's WebSocket on port 10081."));
+    "Click Diagnostics beside the power controls. The title shows the robot name (Alias), IP address or hostname, and ThingId when available. Set the period and the separate LiDAR and Line LiDAR filters, then click Start. Min/Max Range reflects the filtered samples; Samples Received counts samples before filtering. The most recently received sensor timestamp is shown to three decimal places. Click Stop to retain the displayed results; click Start again to clear them. The browser needs access to the robot's WebSocket on port 10081."));
   await diagnostics.getByRole("button", { name: "Close" }).click();
 
   // =========================================================================

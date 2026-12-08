@@ -145,6 +145,7 @@ export class MemStore {
     if (partial.ttlMs !== undefined) meta.ttlMs = partial.ttlMs;
     if (partial.cron !== undefined) meta.cron = partial.cron;
     if (partial.preExpireWarningMs !== undefined) meta.preExpireWarningMs = partial.preExpireWarningMs;
+    if (partial.retainOnExpire !== undefined) meta.retainOnExpire = partial.retainOnExpire;
 
     const payload = this.cache.get(key);
     const newExpireAt = Date.now() + meta.ttlMs;
@@ -248,6 +249,7 @@ export class MemStore {
 
   private handleDispose(key: string, _value: CacheValuePayload, reason: string): void {
     if (reason === 'expire') {
+      if (this.metaStore.get(key)?.retainOnExpire) return;
       const entry = this.buildEntryFromMeta(key);
       this.scheduler.clearJobsForKey(key);
       this.metaStore.delete(key);

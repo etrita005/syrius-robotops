@@ -5,6 +5,11 @@ export const SENSOR_TOPICS = {
 } as const;
 
 type Topic = keyof typeof SENSOR_TOPICS;
+export const laserTopics = ["sensors_laser", "sensors_line_laser"] as const;
+export type LaserTopic = typeof laserTopics[number];
+type LaserFilter = { minRange: number; minIntensity: number; maxIntensity: number };
+export type LaserFilters = Record<LaserTopic, LaserFilter>;
+export const defaultLaserFilterInputs = { minRange: "0.000001", minIntensity: "-1", maxIntensity: "2.0" };
 type SensorCounts = Record<Topic, number>;
 export const sensorTopics = Object.keys(SENSOR_TOPICS) as Topic[];
 
@@ -28,25 +33,25 @@ export function instanceIds(count: number, observed: Iterable<number>): number[]
   return [...new Set([...Array.from({ length: count }, (_, i) => i), ...observed])].sort((a, b) => a - b);
 }
 
-export interface RangeBounds {
+interface RangeBounds {
   min: number;
   max: number;
 }
 
 export interface SensorWindow {
-  ranges: Record<Topic, Map<number, RangeBounds>>;
+  samples: Record<Topic, Map<number, { received: number; bounds?: RangeBounds }>>;
   latestTimestamp: number | null;
 }
 
 export function emptyWindow(): SensorWindow {
-  return { ranges: { sensors_laser: new Map(), sensors_line_laser: new Map(), sensors_sonar: new Map() }, latestTimestamp: null };
+  return { samples: { sensors_laser: new Map(), sensors_line_laser: new Map(), sensors_sonar: new Map() }, latestTimestamp: null };
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" ? value as Record<string, unknown> : undefined;
 }
 
-export function collectFrame(window: SensorWindow, observed: Record<Topic, Set<number>>, text: string) {
+export function collectFrame(window: SensorWindow, observed: Record<Topic, Set<number>>, text: string, filters: LaserFilters) {
   let frame;
   try {
     frame = object(JSON.parse(text));
@@ -66,19 +71,29 @@ export function collectFrame(window: SensorWindow, observed: Record<Topic, Set<n
     window.latestTimestamp = timestamp;
   }
 
-  const ranges = window.ranges[topic];
-  let bounds = ranges.get(id);
+  const points = sonar ? undefined : msg.laser_points;
+  const received = sonar ? Number(Object.prototype.hasOwnProperty.call(msg, "range")) : Array.isArray(points) ? points.length : 0;
+  if (!received) return;
+  const samples = window.samples[topic];
+  const stats = samples.get(id) ?? { received: 0 };
+  stats.received += received;
   const include = (range: unknown) => {
     if (typeof range !== "number" || !Number.isFinite(range) || range < 0) return;
-    if (!bounds) bounds = { min: range, max: range };
+    if (!stats.bounds) stats.bounds = { min: range, max: range };
     else {
-      bounds.min = Math.min(bounds.min, range);
-      bounds.max = Math.max(bounds.max, range);
+      stats.bounds.min = Math.min(stats.bounds.min, range);
+      stats.bounds.max = Math.max(stats.bounds.max, range);
     }
   };
   if (sonar) include(msg.range);
-  else if (Array.isArray(msg.laser_points)) {
-    for (const point of msg.laser_points) include(object(point)?.range);
+  else if (Array.isArray(points)) {
+    const { minRange, minIntensity, maxIntensity } = filters[topic];
+    for (const point of points) {
+      const { range, intensity } = object(point) ?? {};
+      if (typeof range !== "number" || range < minRange) continue;
+      if (typeof intensity === "number" && Number.isFinite(intensity) && intensity >= minIntensity && intensity <= maxIntensity) continue;
+      include(range);
+    }
   }
-  if (bounds) ranges.set(id, bounds);
+  samples.set(id, stats);
 }
