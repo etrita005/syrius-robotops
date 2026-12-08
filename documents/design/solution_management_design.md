@@ -211,7 +211,7 @@ interface MemStore {
 }
 ```
 
-> **机器人信息缓存配置**：每个机器人的 mem_store 条目配置为 TTL=5 分钟（`ttlMs: 300000`）、cron 刷新间隔=3 分钟（`cron: "*/180"`，即每 180 秒刷新一次）。DAG 类型为 `fetch-robot-info`，执行器通过 SSH 连接机器人获取 `RobotBasicInfo`。缓存值格式为 `{ info: RobotBasicInfo, fetchedAt: string }`。当 TTL 到期且前端未读取时，缓存条目被自动淘汰。
+> **机器人信息缓存配置**：机器人信息的 TTL 为 5 分钟（`ttlMs: 300000`），后台定时刷新间隔为 180 秒（`cron: "*/180"`）。TTL 过期只使信息值失效；`retainOnExpire` 保留注册元数据和周期调度，不发送删除事件。后台在没有浏览器查询时也继续尝试。机器人从解决方案中显式删除时，才按删除路径清理注册与任务。
 
 ### 3.6 MemStore HTTP API
 
@@ -1133,6 +1133,7 @@ function bumpPatchVersion(version: string): string {
 - 获取结果存入 mem_store 缓存，key 格式为 `robot:{solutionId}/{robotId}`，缓存值格式为 `{ info: RobotBasicInfo, fetchedAt: string }`。
 - 每个缓存条目配置 TTL=5 分钟、cron 刷新间隔=3 分钟。mem_store 自动按 cron 间隔执行 DAG（SSH 连接 + 命令执行）刷新缓存。
 - 缓存 miss 时（首次访问或 TTL 过期后首次读取），mem_store 自动触发 DAG 刷新，异步回填缓存。
+- 前端在机器人列表挂载时立即查询，此后每 30 秒查询。若首次查询失败，后续成功时清除错误并初始化 SSE 订阅；旧解决方案的迟到响应不应用到当前列表。
 - 缓存更新时，mem_store 通过共享 `SseManager` 向所有连接的前端广播 `memstore/entry-updated` 事件，payload 包含 `{ key, value, properties }`，统一封装在 `ServerEvent` 信封中。
 - 前端首次加载通过 `GET /api/solutions/:solutionId/robots/info` 获取全量数据，之后通过统一端点 `GET /api/sse` 接收 `memstore/entry-current`（连接时初始推送）、`memstore/entry-updated`（更新）、`memstore/entry-deleted`（删除）事件，按 key 过滤需要关心的机器人。
 - 当后端 SSH 获取失败或缓存尚未就绪时，前端使用 `generateMockRobotInfo()` 生成兜底数据。`enrichRobotFromBackend` 函数优先使用后端返回的 basicInfo，缺失字段用 mock 数据补充。

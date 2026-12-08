@@ -56,7 +56,7 @@ class MemStore {
 核心采用四层结构：
 
 - **LRUCache (`lru-cache`)**：托管热数据（`CacheValuePayload`），按 `max: 1000` 做容量淘汰，按单 Key TTL 做过期淘汰。利用 `dispose` 钩子区分淘汰原因（`evict` / `expire` / `delete` / `set`），实现差异化的资源清理和事件触发。
-- **MetaStore (`Map`)**：托管轻量级元数据（Config）。容量淘汰（`evict`）时保留元数据与定时任务，使得被挤出的 Key 仍可通过事件触发自动复活；TTL 过期（`expire`）或显式删除（`delete`）时则彻底清理。
+- **MetaStore (`Map`)**：托管轻量级元数据（Config）。容量淘汰（`evict`）时保留元数据与定时任务；TTL 过期（`expire`）默认彻底清理，但 `retainOnExpire: true` 时只丢弃值，不清理元数据、不取消调度、不发删除事件。显式删除始终彻底清理。
 - **Properties (`Map`)**：每个 cache 的只读属性映射。创建时指定，之后不可修改。用于存储与业务相关的元数据（如 solutionId、robotId、taskFlowSpec 等）。
 - **Context (`Map`)**：每个 cache 的可读写上下文映射。供 CacheEventHandler 在事件处理过程中注入和传递运行时上下文信息。
 
@@ -373,7 +373,7 @@ warningDelay = expireAt - now - preExpireWarningMs
 6. `updateCache` 更新值、重置 TTL、重新设置定时任务
 7. `updateCache` 调用 `handler.onValueChanged(entry)`，由 handler 实现 SSE 广播
 
-**删除缓存（deleteCache / TTL 过期）**：
+**删除缓存（deleteCache / 未启用 retainOnExpire 的 TTL 过期）**：
 1. 从 LRU 移除（触发 dispose 钩子）
 2. 清理 metaStore + properties + context
 3. 清理定时任务
@@ -394,6 +394,7 @@ warningDelay = expireAt - now - preExpireWarningMs
 
 **LRU TTL 过期 (`expire`)**：
 - `dispose` 钩子识别 `reason === 'expire'`。
+- 若 `retainOnExpire` 为 `true`，仅丢弃 LRU 中的旧值，保留注册与调度，不触发 `onDeleted`。
 - 构建缓存条目快照，调用 `handler.onDeleted(entry)`。
 - 彻底清理 `metaStore`、`propertiesStore`、`contextStore` 与定时任务。
 

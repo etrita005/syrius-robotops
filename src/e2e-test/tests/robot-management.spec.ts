@@ -29,6 +29,23 @@ test.describe("Robot Management", () => {
     await deleteSolutionViaAPI(apiURL, sortSolutionId).catch(() => {});
   });
 
+  test("TC-E2E-ROB-018: robot list automatically recovers after its first request fails", async ({ appPage }) => {
+    let requests = 0;
+    await appPage.route(`**/api/solutions/${sortSolutionId}/robots/info`, async (route) => {
+      if (++requests === 1) await route.abort();
+      else await route.continue();
+    });
+    await appPage.clock.install();
+    await openSolutionInWorkspace(appPage, "Robot Sort Solution");
+    await clickSidebarTab(appPage, "Robots");
+    await expect.poll(() => requests).toBe(1);
+    await expect(appPage.getByText("10.0.0.20", { exact: true })).toBeHidden();
+    await appPage.clock.fastForward(30_000);
+    await expect.poll(() => requests).toBe(2);
+    await expect(appPage.getByText("10.0.0.20", { exact: true })).toBeVisible();
+    expect(requests).toBe(2);
+  });
+
   test("TC-E2E-ROB-001: Add robot via UI modal", async ({ appPage }) => {
     await openSolutionInWorkspace(appPage, "Robot Test Solution");
     await clickSidebarTab(appPage, "Robots");

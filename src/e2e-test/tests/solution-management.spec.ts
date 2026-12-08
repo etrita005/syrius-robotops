@@ -4,6 +4,7 @@ import {
   createSolutionViaAPI,
   deleteSolutionViaAPI,
   openSolutionInWorkspace,
+  addRobotViaAPI,
 } from "../fixtures/test-fixture.js";
 
 test.describe("Solution Management", () => {
@@ -15,6 +16,52 @@ test.describe("Solution Management", () => {
   test.afterAll(async ({ apiURL }) => {
     if (createdSolutionId) {
       await deleteSolutionViaAPI(apiURL, createdSolutionId).catch(() => {});
+    }
+  });
+
+  test("TC-E2E-SOL-008: a downloaded ZIP can be imported as a copy with its robots", async ({ appPage, apiURL }, testInfo) => {
+    const name = "ZIP Round Trip";
+    const original = await createSolutionViaAPI(apiURL, name, "Round-trip description");
+    let importedId: string | undefined;
+    try {
+      const robot = await addRobotViaAPI(apiURL, original.id, "192.0.2.53:2222");
+      await appPage.reload({ waitUntil: "domcontentloaded" });
+      await navigateToSolutions(appPage);
+      const card = appPage.locator("div").filter({ has: appPage.getByRole("heading", { name, exact: true }) })
+        .filter({ has: appPage.getByRole("button", { name: "Open", exact: true }) }).last();
+      const exportButton = card.getByRole("button", { name: "Export", exact: true });
+      await expect(exportButton).toBeVisible();
+      const [download] = await Promise.all([
+        appPage.waitForEvent("download"),
+        exportButton.click(),
+      ]);
+      expect(download.suggestedFilename()).toMatch(/\.zip$/);
+      const zipPath = testInfo.outputPath("round-trip.zip");
+      await download.saveAs(zipPath);
+
+      await appPage.getByRole("button", { name: "Import solution", exact: true }).click();
+      const dialog = appPage.getByRole("dialog");
+      await dialog.locator('input[type="file"]').setInputFiles(zipPath);
+      await expect(dialog.getByText("A solution with the same ID already exists.")).toBeVisible();
+      const [response] = await Promise.all([
+        appPage.waitForResponse((res) => res.url().endsWith("/api/solutions/import") && res.request().method() === "POST"),
+        dialog.getByRole("button", { name: "Continue", exact: true }).click(),
+      ]);
+      expect(response.ok()).toBeTruthy();
+      const { solution } = await response.json();
+      importedId = solution.id;
+      expect(solution).toMatchObject({ name, description: "Round-trip description" });
+      expect(importedId).not.toBe(original.id);
+      await expect(dialog).toBeHidden();
+
+      for (const id of [original.id, importedId]) {
+        const robots = await appPage.request.get(`${apiURL}/api/solutions/${id}/robots`);
+        expect(robots.ok()).toBeTruthy();
+        expect(await robots.json()).toEqual([expect.objectContaining({ id: robot.id, address: "192.0.2.53", port: 2222 })]);
+      }
+    } finally {
+      if (importedId && importedId !== original.id) await deleteSolutionViaAPI(apiURL, importedId);
+      await deleteSolutionViaAPI(apiURL, original.id);
     }
   });
 

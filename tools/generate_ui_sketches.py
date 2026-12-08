@@ -441,9 +441,9 @@ def page_robot_detail_modal():
 # Robots: 05 — Shutdown / Reboot Confirm Modal
 # ---------------------------------------------------------------------------
 def page_robot_diagnostics_modal():
-    img = Image.new("RGB", (1200, 720), "#8d8d8d")
+    img = Image.new("RGB", (1200, 900), "#8d8d8d")
     draw = ImageDraw.Draw(img)
-    draw.rectangle((160, 64, 1040, 656), fill="white")
+    draw.rectangle((160, 64, 1040, 868), fill="white")
     draw.text((184, 88), "Diagnostics · AGV-01 · 192.168.1.101 · ThingId: M000000000000", fill="#161616", font=FONT_LG)
     draw.text((1002, 82), "x", fill="#161616", font=FONT_LG)
     draw.text((184, 144), "LiDAR / Sonar Obstacle Detection", fill="#161616", font=FONT_MD)
@@ -454,19 +454,26 @@ def page_robot_diagnostics_modal():
     draw_button(draw, (412, 218, 492, 250), "Stop", bg="#393939", fg="white")
     draw.text((508, 226), "Collecting", fill="#161616", font=FONT_MD)
     draw.text((184, 276), "Latest sensor data timestamp: 1800000001.750", fill="#161616", font=FONT_MD)
+    for i, group in enumerate(("LiDAR filters", "Line LiDAR filters")):
+        y = 306 + i * 88
+        draw.text((184, y), group, fill="#161616", font=FONT_MD)
+        for x, label, value in zip((184, 464, 744), ("Min Range (m)", "Excluded Intensity Min", "Excluded Intensity Max"), ("0.000001", "-1", "2.0")):
+            draw.text((x, y + 22), label, fill="#525252", font=FONT_SM)
+            draw_input(draw, (x, y + 40, x + 256, y + 69), value)
+    draw.text((184, 482), "Samples Received counts incoming samples before filtering.", fill="#525252", font=FONT_SM)
     for i, row in enumerate([
-        ("Sensor", "Min Range (m)", "Max Range (m)"),
-        ("LiDAR (expected: 2)", "", ""),
-        ("Instance 0", "0.40", "2.50"),
-        ("Instance 1", "-", "-"),
-        ("Line LiDAR (expected: 8)", "", ""),
-        ("Instance 0", "0.18", "1.28"),
-        ("Sonar (expected: 8)", "", ""),
-        ("Instance 7", "0.11", "0.85"),
+        ("Sensor", "Min Range (m)", "Max Range (m)", "Samples Received"),
+        ("LiDAR (expected 2)", "", "", ""),
+        ("Instance 0", "0.40", "2.50", "1200"),
+        ("Instance 1", "—", "—", "80"),
+        ("Line LiDAR (expected 8)", "", "", ""),
+        ("Instance 0", "0.18", "1.28", "640"),
+        ("Sonar (expected 8)", "", "", ""),
+        ("Instance 7", "0.11", "0.85", "10"),
     ]):
-        y = 310 + i * 38
+        y = 510 + i * 38
         draw.rectangle((184, y, 1016, y + 37), fill="#e0e0e0" if not row[1] or i == 0 else "#f4f4f4")
-        for x, text in zip((200, 568, 792), row):
+        for x, text in zip((200, 465, 650, 835), row):
             draw.text((x, y + 10), text, fill="#161616", font=FONT_MD)
     img.save(os.path.join(ROBOTS_DIR, "06_robot_diagnostics.png"))
 

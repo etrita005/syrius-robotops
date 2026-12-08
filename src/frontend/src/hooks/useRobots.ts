@@ -24,7 +24,6 @@ export function useRobots(solutionId: string | null) {
   const [robots, setRobots] = useState<RobotDefinition[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const initialLoadDone = useRef(false);
   const sseUnsubscribers = useRef<Array<() => void>>([]);
   const cancelledRef = useRef(false);
 
@@ -84,55 +83,50 @@ export function useRobots(solutionId: string | null) {
       setRobots([]);
       setLoading(false);
       setError(null);
-      initialLoadDone.current = false;
       sseUnsubscribers.current.forEach((unsub) => unsub());
       sseUnsubscribers.current = [];
       return;
     }
 
     cancelledRef.current = false;
-
-    const loadInitialData = async () => {
+    let disposed = false;
+    let subscribed = false;
+    let requestId = 0;
+    let appliedId = 0;
+    const refresh = async () => {
+      const id = ++requestId;
       try {
         const data = await fetchRobotsInfo(solutionId);
-        if (!cancelledRef.current) {
+        if (!disposed && id > appliedId) {
+          appliedId = id;
           const enriched = data.map(enrichRobotFromBackend);
           setRobots(enriched);
           setLoading(false);
-          initialLoadDone.current = true;
-
-          sseUnsubscribers.current.forEach((unsub) => unsub());
-          sseUnsubscribers.current = [];
-          for (const robot of enriched) {
-            subscribeRobotSse(solutionId, robot);
+          setError(null);
+          if (!subscribed) {
+            subscribed = true;
+            sseUnsubscribers.current.forEach((unsub) => unsub());
+            sseUnsubscribers.current = [];
+            for (const robot of enriched) {
+              subscribeRobotSse(solutionId, robot);
+            }
           }
         }
       } catch (err) {
-        if (!cancelledRef.current) {
+        if (!disposed && !subscribed && id > appliedId) {
           setError((err as Error).message);
           setLoading(false);
-          initialLoadDone.current = true;
         }
       }
     };
 
     setLoading(true);
     setError(null);
-    loadInitialData();
-
-    const refreshInterval = setInterval(async () => {
-      if (cancelledRef.current) return;
-      try {
-        const data = await fetchRobotsInfo(solutionId);
-        if (!cancelledRef.current) {
-          setRobots(data.map(enrichRobotFromBackend));
-        }
-      } catch {
-        // silent refresh failure
-      }
-    }, INITIAL_LOAD_TIMEOUT_MS);
+    void refresh();
+    const refreshInterval = setInterval(refresh, INITIAL_LOAD_TIMEOUT_MS);
 
     return () => {
+      disposed = true;
       cancelledRef.current = true;
       clearInterval(refreshInterval);
       sseUnsubscribers.current.forEach((unsub) => unsub());

@@ -336,19 +336,21 @@ export class RobotService {
     const key = buildRobotInfoKey(solutionId, robot.id);
     const swKey = buildRobotSoftwareInfoKey(solutionId, robot.id);
 
-    if (!this.memStore.hasCache(key)) {
+    if (!this.memStore.getCacheMeta(key)) {
       this.memStore.createCache(key, {
         ttlMs: ROBOT_INFO_TTL_MS,
         cron: ROBOT_INFO_CRON,
+        retainOnExpire: true,
       }, {
         properties: { solutionId, robotId: robot.id },
       });
     }
 
-    if (!this.memStore.hasCache(swKey)) {
+    if (!this.memStore.getCacheMeta(swKey)) {
       this.memStore.createCache(swKey, {
         ttlMs: ROBOT_INFO_TTL_MS,
         cron: ROBOT_INFO_CRON,
+        retainOnExpire: true,
       }, {
         properties: { solutionId, robotId: robot.id, software: true },
       });

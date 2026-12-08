@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Modal, Tab, TabList, TabPanel, TabPanels, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TextInput } from "@carbon/react";
 import type { RobotDefinition } from "../../types/robot.js";
-import { collectFrame, emptyWindow, expectedSensors, instanceIds, SENSOR_TOPICS, sensorTopics } from "./robotDiagnostics.js";
+import { collectFrame, defaultLaserFilterInputs, emptyWindow, expectedSensors, instanceIds, laserTopics, SENSOR_TOPICS, sensorTopics } from "./robotDiagnostics.js";
 
 const statusLabels = {
   idle: "Not started",
@@ -10,8 +10,21 @@ const statusLabels = {
   stopped: "Stopped (last completed results retained)",
 };
 
+const filterFields = {
+  minRange: "Min Range (m)",
+  minIntensity: "Excluded Intensity Min",
+  maxIntensity: "Excluded Intensity Max",
+};
+
+const filterKeys = Object.keys(filterFields) as (keyof typeof filterFields)[];
+
+function filterNumber(input: string) {
+  return input.trim() === "" ? NaN : Number(input);
+}
+
 export default function RobotDiagnosticsModal({ robot, onClose }: { robot: RobotDefinition; onClose: () => void }) {
   const [period, setPeriod] = useState("1");
+  const [filterInputs, setFilterInputs] = useState({ sensors_laser: defaultLaserFilterInputs, sensors_line_laser: defaultLaserFilterInputs });
   const [status, setStatus] = useState<keyof typeof statusLabels>("idle");
   const [error, setError] = useState("");
   const [result, setResult] = useState(() => ({ window: emptyWindow(), ids: emptyIds() }));
@@ -20,13 +33,21 @@ export default function RobotDiagnosticsModal({ robot, onClose }: { robot: Robot
 
   const periodMs = Number(period) * 1000;
   const validPeriod = periodMs >= 1 && periodMs <= 2_147_483_647;
+  const readFilter = ({ minRange, minIntensity, maxIntensity }: typeof defaultLaserFilterInputs) => ({
+    minRange: filterNumber(minRange), minIntensity: filterNumber(minIntensity), maxIntensity: filterNumber(maxIntensity),
+  });
+  const filters = { sensors_laser: readFilter(filterInputs.sensors_laser), sensors_line_laser: readFilter(filterInputs.sensors_line_laser) };
+  const validFilters = laserTopics.every((topic) => {
+    const filter = filters[topic];
+    return filterKeys.every((key) => Number.isFinite(filter[key])) && filter.minRange >= 0 && filter.minIntensity <= filter.maxIntensity;
+  });
   const active = status === "connecting" || status === "collecting";
   const expected = expectedSensors(robot.model);
   const thingId = robot.thingsId?.trim();
   const heading = `Diagnostics · ${robot.alias} · ${robot.address}${thingId && thingId !== "..." ? ` · ThingId: ${thingId}` : ""}`;
 
   function start() {
-    if (cleanup.current || !validPeriod) return;
+    if (cleanup.current || !validPeriod || !validFilters) return;
     setResult({ window: emptyWindow(), ids: emptyIds() });
     setError("");
     const host = robot.address.trim();
@@ -93,7 +114,7 @@ export default function RobotDiagnosticsModal({ robot, onClose }: { robot: Robot
     ws.onmessage = (event) => {
       if (!deadline || typeof event.data !== "string") return;
       advance(performance.now());
-      collectFrame(current, observed, event.data);
+      collectFrame(current, observed, event.data, filters);
     };
     ws.onerror = () => fail("WebSocket connection failed");
     ws.onclose = () => fail("WebSocket disconnected");
@@ -115,7 +136,7 @@ export default function RobotDiagnosticsModal({ robot, onClose }: { robot: Robot
                   onChange={(e) => setPeriod(e.target.value)} />
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "1.375rem" }}>
-                <Button size="sm" disabled={active || !validPeriod} onClick={start}>Start</Button>
+                <Button size="sm" disabled={active || !validPeriod || !validFilters} onClick={start}>Start</Button>
                 <Button size="sm" kind="secondary" disabled={!active} onClick={() => {
                   cleanup.current?.();
                   setStatus("stopped");
@@ -126,24 +147,48 @@ export default function RobotDiagnosticsModal({ robot, onClose }: { robot: Robot
             <p style={{ marginBlock: "0.5rem 1rem", overflowWrap: "anywhere" }}>
               Latest sensor data timestamp: {result.window.latestTimestamp === null ? "—" : result.window.latestTimestamp.toFixed(3)}
             </p>
+            {laserTopics.map((topic) => (
+              <fieldset key={topic} style={{ border: 0, padding: 0, minWidth: 0, margin: "0 0 1rem" }}>
+                <legend style={{ marginBottom: "0.5rem" }}>{SENSOR_TOPICS[topic].label} filters</legend>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 11rem), 1fr))", gap: "0.75rem" }}>
+                  {filterKeys.map((key) => {
+                    const filter = filters[topic];
+                    const error = !Number.isFinite(filter[key]) ? "Enter a finite number."
+                      : key === "minRange" && filter.minRange < 0 ? "Enter a non-negative range."
+                      : key === "maxIntensity" && filter.minIntensity > filter.maxIntensity ? "Maximum must be at least the minimum."
+                      : undefined;
+                    return <TextInput key={key} id={`diagnostics-${topic}-${key}`} labelText={filterFields[key]}
+                      type="number" step="any" min={key === "minRange" ? 0 : undefined} size="sm" disabled={active}
+                      value={filterInputs[topic][key]} invalid={!!error} invalidText={error}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setFilterInputs((previous) => ({ ...previous, [topic]: { ...previous[topic], [key]: value } }));
+                      }} />;
+                  })}
+                </div>
+              </fieldset>
+            ))}
+            <p style={{ marginBottom: "0.5rem" }}>Samples Received counts incoming samples before filtering.</p>
             <Table size="sm" aria-label="Sensor ranges">
               <TableHead><TableRow>
                 <TableHeader>Sensor</TableHeader>
                 <TableHeader>Min Range (m)</TableHeader>
                 <TableHeader>Max Range (m)</TableHeader>
+                <TableHeader>Samples Received</TableHeader>
               </TableRow></TableHead>
               {sensorTopics.map((topic) => {
                 const ids = instanceIds(expected[topic], result.ids[topic]);
                 if (!ids.length) return null;
                 return (
                   <TableBody key={topic} aria-label={SENSOR_TOPICS[topic].label} aria-live="off">
-                    <TableRow><TableHeader colSpan={3} scope="rowgroup">{SENSOR_TOPICS[topic].label} (expected {expected[topic]})</TableHeader></TableRow>
+                    <TableRow><TableHeader colSpan={4} scope="rowgroup">{SENSOR_TOPICS[topic].label} (expected {expected[topic]})</TableHeader></TableRow>
                     {ids.map((id) => {
-                      const bounds = result.window.ranges[topic].get(id);
+                      const stats = result.window.samples[topic].get(id);
                       return <TableRow key={id}>
                         <TableCell>Instance {id}</TableCell>
-                        <TableCell>{bounds?.min ?? "—"}</TableCell>
-                        <TableCell>{bounds?.max ?? "—"}</TableCell>
+                        <TableCell>{stats?.bounds?.min ?? "—"}</TableCell>
+                        <TableCell>{stats?.bounds?.max ?? "—"}</TableCell>
+                        <TableCell>{stats?.received ?? 0}</TableCell>
                       </TableRow>;
                     })}
                   </TableBody>

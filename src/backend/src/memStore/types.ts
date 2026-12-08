@@ -2,6 +2,7 @@ export interface CacheConfig {
   ttlMs: number;
   cron?: string;
   preExpireWarningMs?: number;
+  retainOnExpire?: boolean;
 }
 
 export interface CacheValuePayload {
