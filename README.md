@@ -325,6 +325,7 @@ Tests are organized by business module, mapping to `documents/test/` test cases:
 |-----------|------|-------|--------------|
 | Solution Management | `tests/solution-management.spec.ts` | 7 | TC-E2E-SOL-001 ~ 007 |
 | Robot Management | `tests/robot-management.spec.ts` | 17 | TC-E2E-ROB-001 ~ 012, power control 013 ~ 017 |
+| Robot Diagnostics | `tests/robot-diagnostics.spec.ts` | 4 | TC-DIAG-001 ~ 006 |
 | Task Management | `tests/task-management.spec.ts` | 42 | TC-E2E-TASK-001 ~ 022, AE/GGR3/DB3/UAC/BBL suites |
 | Artifact Management | `tests/artifact-management.spec.ts` | 5 | TC-E2E-ART-001 ~ 005 |
 | System Logs | `tests/system-logs.spec.ts` | 7 | TC-E2E-SL-001 ~ 007 |
@@ -342,6 +343,7 @@ Shared fixtures and API utility helpers are in `fixtures/test-fixture.ts`.
 | Cross-Module | TC-CROSS-001 ~ TC-CROSS-005 | Solution delete → refCount decrement, clone → refCount increment |
 | Blackbox Log Collection | TC-BBL-* | Protocol helpers, region config, task validation, mock result, flow integration, registration |
 | Robot Power Control | TC-PWR-001 ~ TC-PWR-013 | Shutdown (D-Bus) and reboot commands, validation, failure tolerance (all failures ignored), `RobotPowerService`, REST endpoint, batch DAGs |
+| Robot Diagnostics | [TC-DIAG-001 ~ 006](documents/test/robot_diagnostics_test_cases.md) | Model-specific instances, mocked WebSocket, window stats, stop/retry/close |
 | E2E (Playwright) | TC-E2E-SOL/ROB/TASK/ART/SL/CROSS/BBL | 84 browser-based tests against mock backend |
 
 Test case documents: `documents/test/solution_management_test_cases.md`, `documents/test/artifact_management_test_cases.md`, `documents/test/task_flow_engine_test_cases.md`, `documents/test/cross_module_test_cases.md`, `documents/test/blackbox_log_collection_test_cases.md`, `documents/test/robot_power_control_test_cases.md`
@@ -372,13 +374,17 @@ The generated manual covers 7 chapters organized by module:
 |---------|--------|---------|
 | 1 | Getting Started | Main interface, header navigation |
 | 2 | Solution Management | Create, search, open, clone, export, import, delete, recent solutions, active banner |
-| 3 | Robot Management | Grid/list views, add robot, detail modal, inline editing, search, power control (shutdown/reboot), batch/delete |
+| 3 | Robot Management | Grid/list views, add robot, detail modal, inline editing, search, power control (shutdown/reboot), diagnostics, batch/delete |
 | 4 | Task Management | Task list, create wizard (4 steps), breadcrumbs, sidebar navigation |
 | 5 | Artifact Management | Artifact table, filtering/sorting, detail modal, unreferenced artifacts, upload, delete |
 | 6 | System Logs | Log viewer, file list, filters (time/level/module/keyword), download |
 | 7 | Application Features | Theme toggle (dark/light mode) |
 
 Each section includes a full-page screenshot with a descriptive caption explaining the interface and workflows.
+
+### Robot Diagnostics
+
+In the Robots list or grid, click **Diagnostics** next to the power buttons. The dialog title shows the robot name (Alias), IP address or hostname, and ThingId when available. In **LiDAR / Sonar Obstacle Detection**, set the acquisition period (default: 1 second) and click **Start**. The window shows each instance's minimum and maximum Range in meters and the timestamp of the most recently received sensor frame, shown exactly as provided by the sensor with three decimal places (not converted to UTC). Click **Stop** to preserve the last displayed result; starting again clears it. The browser must be able to reach the robot's `ws://<host>:10081` on the trusted local network. HTTPS deployments usually block this insecure WebSocket connection.
 
 ### Viewing the Manual
 

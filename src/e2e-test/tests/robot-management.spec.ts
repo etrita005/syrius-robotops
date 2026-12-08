@@ -174,7 +174,7 @@ test.describe("Robot Management", () => {
     await appPage.getByLabel("List view").click();
     await appPage.waitForTimeout(300);
 
-    const headers = ["Alias", "Address", "Model", "Robot SN", "Things ID", "Movebase"];
+    const headers = ["Alias", "Address", "Model", "Robot SN", "ThingId", "Movebase"];
     for (const header of headers) {
       await expect(
         appPage.getByRole("columnheader", { name: header })

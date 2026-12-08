@@ -120,7 +120,7 @@ Robot Commissioning & Operations Studio
 机器人基础信息（动态获取，当前阶段由前端模拟）包括：
 - Model
 - RobotSN
-- ThingsId
+- ThingId
 - VendorId
 - ProductId
 - 主控板 SN
@@ -411,7 +411,7 @@ project/solution 的目标是把现场环境、机器人清单、包版本、配
 系统应支持显示以下基础信息：
 - Model（动态获取，只读）
 - RobotSN（动态获取，只读）
-- ThingsId（动态获取，只读）
+- ThingId（动态获取，只读）
 - VendorId（动态获取，只读）
 - ProductId（动态获取，只读）
 - 主控板 SN（动态获取，只读）
@@ -679,4 +679,3 @@ project/solution 的目标是把现场环境、机器人清单、包版本、配
 - 关键状态图
 - project/solution 文件结构草案
 - 升级任务流程草图
-

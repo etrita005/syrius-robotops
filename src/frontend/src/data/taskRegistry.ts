@@ -1267,7 +1267,7 @@ export const TASK_REGISTRY: TaskRegistry = {
       robotSelection: {
         mode: "multiple",
         description:
-          "Select one or more target robots (their thingsId is read over SSH), and/or enter robot device ids manually (used directly without SSH).",
+          "Select one or more target robots (their ThingId is read over SSH), and/or enter robot device ids manually (used directly without SSH).",
       },
       manualDeviceIdInput: true,
       dag: COLLECT_BLACKBOX_LOGS_DAG,

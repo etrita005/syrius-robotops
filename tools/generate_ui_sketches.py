@@ -252,9 +252,10 @@ def page_robots_grid_view():
         draw.text((cx+12, cy+114), f"{address}  |  {model}", fill="#525252", font=FONT_SM)
         draw.text((cx+12, cy+134), f"SN: {sn}", fill="#525252", font=FONT_SM)
         draw.text((cx+12, cy+154), f"megacosmOS: {osver}", fill="#525252", font=FONT_SM)
-        # Power actions: Shutdown / Reboot (icon buttons in the real UI)
-        draw_button(draw, (cx+card_w-146, cy+card_h-34, cx+card_w-78, cy+card_h-8), "Shutdown", font=FONT_SM)
-        draw_button(draw, (cx+card_w-74, cy+card_h-34, cx+card_w-8, cy+card_h-8), "Reboot", font=FONT_SM)
+        # Power controls are icon buttons in the application.
+        draw_button(draw, (cx+card_w-222, cy+card_h-34, cx+card_w-154, cy+card_h-8), "Shutdown", font=FONT_SM)
+        draw_button(draw, (cx+card_w-150, cy+card_h-34, cx+card_w-84, cy+card_h-8), "Reboot", font=FONT_SM)
+        draw_button(draw, (cx+card_w-80, cy+card_h-34, cx+card_w-8, cy+card_h-8), "Diagnostics", font=FONT_SM)
 
     path = os.path.join(ROBOTS_DIR, "01_grid_view.png")
     img.save(path)
@@ -286,7 +287,7 @@ def page_robots_list_view():
     draw.rectangle([260, y, W-40, y+36], fill="#e0e0e0")
     cols = [
         ("", 268), ("Alias", 298), ("Address", 396), ("Model", 524),
-        ("Robot SN", 604), ("Things ID", 692), ("megacosmOS", 800), ("Actions", 900)
+        ("Robot SN", 604), ("ThingId", 692), ("megacosmOS", 800), ("Actions", 882)
     ]
     for text, cx in cols:
         draw.text((cx, y+8), text, fill="#161616", font=FONT_MD)
@@ -311,9 +312,10 @@ def page_robots_list_view():
         draw.text((692, y+10), things, fill="#525252", font=FONT_SM)
         draw.text((800, y+10), osver, fill="#525252", font=FONT_SM)
         # Power actions: Shutdown / Reboot (icon buttons in the real UI)
-        draw_button(draw, (900, y+6, 974, y+34), "Shutdown", font=FONT_SM)
-        draw_button(draw, (978, y+6, 1040, y+34), "Reboot", font=FONT_SM)
-        draw_button(draw, (1044, y+6, 1106, y+34), "Details", font=FONT_SM)
+        draw_button(draw, (882, y+6, 946, y+34), "Shutdown", font=FONT_SM)
+        draw_button(draw, (950, y+6, 1000, y+34), "Reboot", font=FONT_SM)
+        draw_button(draw, (1004, y+6, 1060, y+34), "Diag.", font=FONT_SM)
+        draw_button(draw, (1064, y+6, 1106, y+34), "Details", font=FONT_SM)
         draw_button(draw, (1110, y+6, 1160, y+34), "Delete", bg="#fa4d56", fg="white", font=FONT_SM)
 
     path = os.path.join(ROBOTS_DIR, "02_list_view.png")
@@ -386,7 +388,7 @@ def page_robot_detail_modal():
             ("Address", "192.168.1.101:22", True),
             ("Model", "X100", False),
             ("Robot SN", "SN-123456", False),
-            ("Things ID", "THING-789012", False),
+            ("ThingId", "THING-789012", False),
             ("Vendor ID", "SYRIUS", False),
             ("Product ID", "X100-STD", False),
             ("Mainboard SN", "SyriusRobotics", False),
@@ -438,6 +440,37 @@ def page_robot_detail_modal():
 # ---------------------------------------------------------------------------
 # Robots: 05 — Shutdown / Reboot Confirm Modal
 # ---------------------------------------------------------------------------
+def page_robot_diagnostics_modal():
+    img = Image.new("RGB", (1200, 720), "#8d8d8d")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((160, 64, 1040, 656), fill="white")
+    draw.text((184, 88), "Diagnostics · AGV-01 · 192.168.1.101 · ThingId: M000000000000", fill="#161616", font=FONT_LG)
+    draw.text((1002, 82), "x", fill="#161616", font=FONT_LG)
+    draw.text((184, 144), "LiDAR / Sonar Obstacle Detection", fill="#161616", font=FONT_MD)
+    draw.rectangle((184, 169, 418, 172), fill="#0f62fe")
+    draw.text((184, 196), "Acquisition period (s)", fill="#525252", font=FONT_SM)
+    draw_input(draw, (184, 218, 308, 250), "1")
+    draw_button(draw, (324, 218, 404, 250), "Start")
+    draw_button(draw, (412, 218, 492, 250), "Stop", bg="#393939", fg="white")
+    draw.text((508, 226), "Collecting", fill="#161616", font=FONT_MD)
+    draw.text((184, 276), "Latest sensor data timestamp: 1800000001.750", fill="#161616", font=FONT_MD)
+    for i, row in enumerate([
+        ("Sensor", "Min Range (m)", "Max Range (m)"),
+        ("LiDAR (expected: 2)", "", ""),
+        ("Instance 0", "0.40", "2.50"),
+        ("Instance 1", "-", "-"),
+        ("Line LiDAR (expected: 8)", "", ""),
+        ("Instance 0", "0.18", "1.28"),
+        ("Sonar (expected: 8)", "", ""),
+        ("Instance 7", "0.11", "0.85"),
+    ]):
+        y = 310 + i * 38
+        draw.rectangle((184, y, 1016, y + 37), fill="#e0e0e0" if not row[1] or i == 0 else "#f4f4f4")
+        for x, text in zip((200, 568, 792), row):
+            draw.text((x, y + 10), text, fill="#161616", font=FONT_MD)
+    img.save(os.path.join(ROBOTS_DIR, "06_robot_diagnostics.png"))
+
+
 def page_robot_power_confirm_modal():
     W, H = 1200, 800
     img = Image.new("RGB", (W, H), "#f4f4f4")
@@ -2371,6 +2404,7 @@ if __name__ == "__main__":
     page_add_robot_modal()
     page_robot_detail_modal()
     page_robot_power_confirm_modal()
+    page_robot_diagnostics_modal()
 
     # Tasks (sub-module of Solution Management)
     page_tasks_list()
