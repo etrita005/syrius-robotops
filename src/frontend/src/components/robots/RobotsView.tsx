@@ -20,6 +20,7 @@ import { RobotDefinition, formatAddressDisplay, formatInfoValue } from "../../ty
 import { sendRobotPowerAction, type RobotPowerAction } from "../../api/robotApi.js";
 import AddRobotModal from "./AddRobotModal.js";
 import RobotDetailModal from "./RobotDetailModal.js";
+import RobotDiagnosticsModal from "./RobotDiagnosticsModal.js";
 import { useActiveSolution } from "../../hooks/useActiveSolution.js";
 import { useThemeColor } from "../../hooks/useThemeColors.js";
 import { useToast } from "../../hooks/useToast.js";
@@ -78,9 +79,20 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
   const [powerConfirmOpen, setPowerConfirmOpen] = useState(false);
   const [powerTarget, setPowerTarget] = useState<RobotDefinition | null>(null);
   const [powerAction, setPowerAction] = useState<RobotPowerAction | null>(null);
+  const [diagnosticsTarget, setDiagnosticsTarget] = useState<{ solutionId: string; robotId: string } | null>(null);
   const [editingAliasId, setEditingAliasId] = useState<string | null>(null);
   const [editingAliasValue, setEditingAliasValue] = useState("");
   const { showToast } = useToast();
+  const diagnosticsRobot = diagnosticsTarget?.solutionId === solutionId
+    ? robots.find((robot) => robot.id === diagnosticsTarget.robotId)
+    : undefined;
+
+  const diagnosticsButton = (robot: RobotDefinition) => (
+    <Button kind="ghost" size="sm" onClick={(event) => {
+      event.stopPropagation();
+      setDiagnosticsTarget({ solutionId, robotId: robot.id });
+    }}>Diagnostics</Button>
+  );
 
   const bgCard = useThemeColor("white", "#262626");
   const borderCard = useThemeColor("#e0e0e0", "#393939");
@@ -362,6 +374,7 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
                   openPowerConfirm(robot, "reboot");
                 }}
               />
+              {diagnosticsButton(robot)}
             </div>
           </div>
         ))}
@@ -377,7 +390,7 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
       { key: "address", header: "Address" },
       { key: "model", header: "Model" },
       { key: "robotSN", header: "Robot SN" },
-      { key: "thingsId", header: "Things ID" },
+      { key: "thingsId", header: "ThingId" },
       { key: "movebaseVersion", header: "Movebase" },
       { key: "actions", header: "Actions" },
     ];
@@ -464,6 +477,7 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
             tooltipPosition="top"
             onClick={() => openPowerConfirm(r, "reboot")}
           />
+          {diagnosticsButton(r)}
           <Button kind="ghost" size="sm" onClick={() => openDetail(r)}>
             Details
           </Button>
@@ -757,6 +771,11 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
           )}
         </div>
       </Modal>
+      {diagnosticsRobot && <RobotDiagnosticsModal
+        key={`${diagnosticsRobot.id}:${diagnosticsRobot.address}`}
+        robot={diagnosticsRobot}
+        onClose={() => setDiagnosticsTarget(null)}
+      />}
     </div>
   );
 }

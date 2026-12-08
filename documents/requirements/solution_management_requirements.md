@@ -839,6 +839,8 @@ graph LR
 
 **UI-ROB-012**：确认对话框提交后，主按钮进入禁用/加载状态直至请求返回；成功时以成功提示告知（如 "Shutdown command sent"），失败时以不自动消失的错误提示展示失败原因。
 
+**UI-ROB-013**：机器人列表和卡片在电源按钮旁提供 `Diagnostics` 按钮。浮窗标题显示机器人名称（别名）、IP 或主机名，以及有值时的 `ThingId`，详见[机器人诊断需求](robot_diagnostics_requirements.md)。界面文案全部使用英文；既有 API 字段 `thingsId` 不变。
+
 **UI-TASK-001**：打开解决方案后，左侧导航栏的 "Tasks" 入口点击进入 Tasks 子界面。
 
 **UI-TASK-002**：Tasks 子界面以数据表格形式展示任务列表，列包括：复选框（批量选择）、`robotAliases`（关联机器人别名，前端从 `input.robotIds` 关联当前解决方案机器人缓存解析，多个时以逗号分隔或折叠显示）、`taskName`（任务名称，前端从 `input.taskName` 读取）、`state`（状态标签，带颜色区分）、`resultSummary`（结果汇总，前端基于 `taskStates` 实时计算，例如 `"2 completed, 1 failed"` 或 `"In progress"`）、`elapsedTime`（已执行时长，前端基于 `startedAt` 到当前时间或 `finishedAt` 计算，格式为 `HH:MM:SS`）、操作按钮（Pause / Resume / Stop / Delete）。

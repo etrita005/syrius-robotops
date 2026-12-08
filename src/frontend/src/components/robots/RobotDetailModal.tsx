@@ -184,7 +184,7 @@ export default function RobotDetailModal({ open, robot, onClose, onSave }: Robot
             />
             <TextInput id="rd-model" labelText="Model" value={formatInfoValue(robot.model)} readOnly />
             <TextInput id="rd-robotsn" labelText="Robot SN" value={formatInfoValue(robot.robotSN)} readOnly />
-            <TextInput id="rd-thingsid" labelText="Things ID" value={formatInfoValue(robot.thingsId)} readOnly />
+            <TextInput id="rd-thingsid" labelText="ThingId" value={formatInfoValue(robot.thingsId)} readOnly />
             <TextInput id="rd-vendorid" labelText="Vendor ID" value={formatInfoValue(robot.vendorId)} readOnly />
             <TextInput id="rd-productid" labelText="Product ID" value={formatInfoValue(robot.productId)} readOnly />
             <TextInput id="rd-mainboardsn" labelText="Mainboard SN" value={formatInfoValue(robot.mainboardSN)} readOnly />

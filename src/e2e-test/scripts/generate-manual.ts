@@ -203,7 +203,7 @@ async function run(browser: Browser) {
   await p.getByLabel("List view").click();
   await p.waitForTimeout(400);
   await capture(p, shot("Robot List View",
-    "The List View presents robots in a table with columns: Select, Alias, Address, Model, Robot SN, Things ID, Movebase, and Actions. Each row's Actions column exposes Shutdown and Reboot power buttons alongside Details and Delete. Use the checkboxes to select robots for batch operations. Click column headers to sort. The header checkbox selects all robots on the current page."));
+    "The List View presents robots in a table with columns: Select, Alias, Address, Model, Robot SN, ThingId, Movebase, and Actions. Each row's Actions column exposes Shutdown, Reboot, Diagnostics, Details and Delete. Use the checkboxes to select robots for batch operations. Click column headers to sort. The header checkbox selects all robots on the current page."));
 
   // 3.4 Inline Alias Editing
   const aliasCell = p.getByRole("cell", { name: /192\.168\.1\.100/ }).first();
@@ -226,7 +226,7 @@ async function run(browser: Browser) {
   await p.getByRole("cell", { name: /192\.168\.1\.100/ }).first().click();
   await p.waitForTimeout(500);
   await capture(p, shot("Robot Detail — Basic Info",
-    "Click a robot row to open the detail modal. The Basic Info section shows editable alias and address fields, plus read-only fields for Model, Robot SN, Things ID, Vendor ID, Product ID, Mainboard SN, Mainboard ID, and Main SOM SN. Click 'Save' to persist changes."));
+    "Click a robot row to open the detail modal. The Basic Info section shows editable alias and address fields, plus read-only fields for Model, Robot SN, ThingId, Vendor ID, Product ID, Mainboard SN, Mainboard ID, and Main SOM SN. Click 'Save' to persist changes."));
   await p.evaluate(() => { const m = document.querySelector(".cds--modal-container"); if (m) m.scrollTop = m.scrollHeight; });
   await p.waitForTimeout(300);
   await capture(p, shot("Robot Detail — Software & Hardware Versions",
@@ -261,6 +261,14 @@ async function run(browser: Browser) {
     "Each robot row (List View) and each robot card (Grid View) exposes two power buttons: Shutdown and Reboot. Clicking Shutdown opens this confirmation dialog showing the robot alias and address. Click 'Shutdown' to send the D-Bus shutdown command through the bootstrapper service, or 'Cancel' to abort. The Reboot button follows the same flow and runs sudo reboot. The batch 'Shutdown Robots' and 'Reboot Robots' task types in the Tasks tab send the identical commands."));
   await p.getByRole("dialog", { name: "Shutdown Robot" }).getByRole("button", { name: "Cancel" }).click();
   await p.waitForTimeout(300);
+
+  // 3.10 Robot Diagnostics
+  await p.getByRole("button", { name: "Diagnostics", exact: true }).first().click();
+  const diagnostics = p.getByRole("dialog", { name: /^Diagnostics/ });
+  await diagnostics.waitFor();
+  await capture(p, shot("Robot Diagnostics",
+    "Click Diagnostics beside the power controls. The title shows the robot name (Alias), IP address or hostname, and ThingId when available. Set the period and click Start to see each sensor's Min/Max Range and the raw timestamp of the most recently received sensor frame, fixed to three decimal places (not converted to UTC). Click Stop to retain the displayed results; click Start again to clear them and start a new collection. The browser needs access to the robot's WebSocket on port 10081."));
+  await diagnostics.getByRole("button", { name: "Close" }).click();
 
   // =========================================================================
   // CHAPTER 4 — Task Management (captured while still in workspace)
