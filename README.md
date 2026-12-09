@@ -384,7 +384,7 @@ Each section includes a full-page screenshot with a descriptive caption explaini
 
 ### Robot Diagnostics
 
-LiDAR and Line LiDAR have separate minimum range and excluded intensity settings. By default, points below `0.000001` m or with intensity in `[-1, 2.0]` are excluded from Min/Max. `Samples Received` counts all incoming points before filtering (one sample per Sonar range message) and resets every acquisition period.
+The default minimum range is `0.15` m for LiDAR and `0.025` m for Line LiDAR. Intensity filtering is off by default for both. Leave both intensity limits blank to keep it off, or enter both limits to exclude points within the inclusive interval. `Samples Received` counts all incoming points before filtering (one sample per Sonar range message) and resets every acquisition period.
 
 In the Robots list or grid, click **Diagnostics** next to the power buttons. The dialog title shows the robot name (Alias), IP address or hostname, and ThingId when available. In **LiDAR / Sonar Obstacle Detection**, set the acquisition period (default: 1 second) and click **Start**. The window shows each instance's minimum and maximum Range in meters and the timestamp of the most recently received sensor frame, shown exactly as provided by the sensor with three decimal places (not converted to UTC). Click **Stop** to preserve the last displayed result; starting again clears it. The browser must be able to reach the robot's `ws://<host>:10081` on the trusted local network. HTTPS deployments usually block this insecure WebSocket connection.
 

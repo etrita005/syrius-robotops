@@ -7,9 +7,12 @@ export const SENSOR_TOPICS = {
 type Topic = keyof typeof SENSOR_TOPICS;
 export const laserTopics = ["sensors_laser", "sensors_line_laser"] as const;
 export type LaserTopic = typeof laserTopics[number];
-type LaserFilter = { minRange: number; minIntensity: number; maxIntensity: number };
+type LaserFilter = { minRange: number; excludedIntensity?: { min: number; max: number } };
 export type LaserFilters = Record<LaserTopic, LaserFilter>;
-export const defaultLaserFilterInputs = { minRange: "0.000001", minIntensity: "-1", maxIntensity: "2.0" };
+export const defaultLaserFilterInputs = {
+  sensors_laser: { minRange: "0.15", minIntensity: "", maxIntensity: "" },
+  sensors_line_laser: { minRange: "0.025", minIntensity: "", maxIntensity: "" },
+};
 type SensorCounts = Record<Topic, number>;
 export const sensorTopics = Object.keys(SENSOR_TOPICS) as Topic[];
 
@@ -87,11 +90,12 @@ export function collectFrame(window: SensorWindow, observed: Record<Topic, Set<n
   };
   if (sonar) include(msg.range);
   else if (Array.isArray(points)) {
-    const { minRange, minIntensity, maxIntensity } = filters[topic];
+    const { minRange, excludedIntensity } = filters[topic];
     for (const point of points) {
       const { range, intensity } = object(point) ?? {};
       if (typeof range !== "number" || range < minRange) continue;
-      if (typeof intensity === "number" && Number.isFinite(intensity) && intensity >= minIntensity && intensity <= maxIntensity) continue;
+      if (excludedIntensity && typeof intensity === "number" && Number.isFinite(intensity) &&
+          intensity >= excludedIntensity.min && intensity <= excludedIntensity.max) continue;
       include(range);
     }
   }
