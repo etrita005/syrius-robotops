@@ -130,3 +130,14 @@ export { MockCollectBlackboxLogTask } from "./mock/mockCollectBlackBoxLogTask.js
 export { RobotPowerTask } from "./real/robotPowerTask.js";
 export type { PowerAction } from "./real/robotPowerTask.js";
 export { MockRobotPowerTask } from "./mock/mockRobotPowerTask.js";
+export {
+  SetThresholdsTask,
+  parseThresholds,
+  parseThresholdsOutput,
+  verifyThresholds,
+  buildSetThresholdsCommand,
+  THRESHOLD_VERIFY_DELAY_SECONDS,
+  THRESHOLD_COMMAND_TIMEOUT_MS,
+} from "./real/setThresholdsTask.js";
+export type { ChargingThresholds } from "./real/setThresholdsTask.js";
+export { MockSetThresholdsTask } from "./mock/mockSetThresholdsTask.js";

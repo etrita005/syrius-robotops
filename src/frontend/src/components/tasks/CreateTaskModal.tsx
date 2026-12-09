@@ -205,6 +205,24 @@ export default function CreateTaskModal({
     );
   };
 
+  const thresholdParamsError = (): string | null => {
+    if (selectedTaskType?.type !== "set-thresholds") return null;
+    const keys = ["threshold1", "threshold2", "threshold3", "threshold4"];
+    const values: number[] = [];
+    for (let i = 0; i < keys.length; i += 1) {
+      const raw = params[keys[i]];
+      if (raw === undefined || raw === "") return `Threshold ${i + 1} is required.`;
+      const value = Number(raw);
+      if (!Number.isInteger(value)) return `Threshold ${i + 1} must be an integer.`;
+      if (value < 0 || value > 100) return `Threshold ${i + 1} must be between 0 and 100.`;
+      values.push(value);
+    }
+    if (!(values[1] < values[0] && values[0] < values[2] && values[2] < values[3])) {
+      return "Thresholds must satisfy T2 < T1 < T3 < T4 (no equal values).";
+    }
+    return null;
+  };
+
   const canNext = (): boolean => {
     switch (step) {
       case 1:
@@ -216,9 +234,12 @@ export default function CreateTaskModal({
         );
       case 3:
         if (!selectedTaskType) return false;
-        return Object.entries(selectedTaskType.params)
-          .filter(([, desc]) => desc.required)
-          .every(([key]) => !!params[key]);
+        return (
+          thresholdParamsError() === null &&
+          Object.entries(selectedTaskType.params)
+            .filter(([, desc]) => desc.required)
+            .every(([key]) => !!params[key])
+        );
       case 4:
         return true;
       default:
@@ -669,6 +690,11 @@ export default function CreateTaskModal({
           )}
         </div>
       ))}
+      {thresholdParamsError() && (
+        <p data-testid="threshold-validation-error" style={{ color: "#fa4d56", fontSize: "0.875rem" }}>
+          {thresholdParamsError()}
+        </p>
+      )}
     </div>
   );
 

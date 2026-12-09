@@ -76,6 +76,7 @@ import {
   FixBrokenPackagesTask, MockFixBrokenPackagesTask,
   CollectBlackboxLogTask, MockCollectBlackboxLogTask,
   RobotPowerTask, MockRobotPowerTask,
+  SetThresholdsTask, MockSetThresholdsTask,
 } from "./tasks/index.js";
 import { MemStore } from "./memStore/index.js";
 import { SystemLogService } from "./services/systemLogService.js";
@@ -216,6 +217,7 @@ async function main(): Promise<void> {
     { name: "FixBrokenPackagesTask", real: FixBrokenPackagesTask, mock: MockFixBrokenPackagesTask },
     { name: "CollectBlackboxLogTask", real: CollectBlackboxLogTask, mock: MockCollectBlackboxLogTask },
     { name: "RobotPowerTask", real: RobotPowerTask, mock: MockRobotPowerTask },
+    { name: "SetThresholdsTask", real: SetThresholdsTask, mock: MockSetThresholdsTask },
   ]);
 
   const taskFlowEngine = new TaskFlowEngine(objectStore, sseManager, resolverRegistry);

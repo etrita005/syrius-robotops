@@ -921,6 +921,34 @@ const REBOOT_ROBOTS_DAG: DagDefinition = {
   },
 };
 
+const SET_THRESHOLDS_DAG: DagDefinition = {
+  tasks: {
+    setThresholds: {
+      requires: [
+        "robotIp",
+        "robotPort",
+        "threshold1",
+        "threshold2",
+        "threshold3",
+        "threshold4",
+      ],
+      resolver: {
+        name: "SetThresholdsTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+          threshold1: "threshold1",
+          threshold2: "threshold2",
+          threshold3: "threshold3",
+          threshold4: "threshold4",
+        },
+        results: { done: "thresholds_set" },
+      },
+      provides: ["thresholds_set"],
+    },
+  },
+};
+
 const UNINSTALL_L4T_DOWNLOADER_DAG: DagDefinition = {
   tasks: {
     uninstall: {
@@ -1511,6 +1539,48 @@ export const TASK_REGISTRY: TaskRegistry = {
       dag: REBOOT_ROBOTS_DAG,
       expectedResults: ["reboot_done"],
       params: {},
+    },
+    {
+      type: "set-thresholds",
+      name: "Set Charging Thresholds",
+      description:
+        "Set the four charging thresholds on selected robots, then read them back to verify the update.",
+      robotSelection: {
+        mode: "multiple",
+        description:
+          "Select one or more target robots to update charging thresholds.",
+      },
+      dag: SET_THRESHOLDS_DAG,
+      expectedResults: ["thresholds_set"],
+      params: {
+        threshold1: {
+          type: "number",
+          label: "Threshold 1 — Request Charging (%)",
+          description:
+            "Ask the cloud for permission to charge; if no reply within 30s, start charging.",
+          required: true,
+        },
+        threshold2: {
+          type: "number",
+          label: "Threshold 2 — Battery Too Low (%)",
+          description:
+            "Battery too low: finish the current order, then charge immediately.",
+          required: true,
+        },
+        threshold3: {
+          type: "number",
+          label: "Threshold 3 — Charging Sufficient (%)",
+          description:
+            "Charging sufficient: request to stop charging and resume work.",
+          required: true,
+        },
+        threshold4: {
+          type: "number",
+          label: "Threshold 4 — Fully Charged (%)",
+          description: "Fully charged: stop charging.",
+          required: true,
+        },
+      },
     },
     {
       type: "uninstall-l4t-downloader",
