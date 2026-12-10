@@ -510,6 +510,16 @@ TaskFlowEngine 持久化的 `user` 类型任务（Flow）数据 Schema：
 - 后端在 mem_store 中创建缓存条目（key 为 `robot:{solutionId}/{robotId}`），配置 TTL=5 分钟、cron 刷新间隔=3 分钟，自动通过 DAG（SSH 连接）获取机器人动态信息。
 - 同一解决方案下不允许添加地址（host + port 组合）重复的机器人。
 
+**FR-SOL-018a**：系统应支持通过 CSV 模板批量导入机器人，并将当前解决方案的机器人列表导出为 CSV。
+
+- Robots 子界面提供 Download Template、Import CSV 和 Export CSV；空列表也可下载模板和导入。
+- 导入模板以 Robot Name、IP 为必填列，Port 为可选列（默认 22），兼容现有 IPv4 / mDNS 地址。
+- 文件级格式错误拒绝整个文件；行级无效或 `address + port` 重复时跳过该行并继续，不覆盖已有机器人，结果按原始行号报告原因。
+- 导出范围为当前解决方案全部机器人，不受搜索、排序和勾选影响。
+- 导出固定包含 Robot Name、IP、Port，并按数据非空情况包含机器人基础信息 8 个动态字段及 L4T、Movebase、GGR；整列均无值时省略，个别无值时单元格留空。
+- 导出文件可直接再导入，附加动态信息列只读忽略，不写入存储或 mem_store。
+- 完整字段、校验、错误码和验收要求见[机器人列表 CSV 导入导出需求](robot_csv_import_export_requirements.md)。
+
 **FR-SOL-019**：系统应支持批量删除当前解决方案中的机器人。
 
 - 删除操作需要用户确认（弹窗对话框）。

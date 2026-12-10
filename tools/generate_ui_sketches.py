@@ -13,11 +13,13 @@ from PIL import Image, ImageDraw, ImageFont
 BASE_DIR = os.path.join(os.path.dirname(__file__), "..", "documents", "ui-ux")
 SOL_DIR = os.path.join(BASE_DIR, "solution-management")
 ROBOTS_DIR = os.path.join(SOL_DIR, "robots")
+ROBOT_CSV_DIR = os.path.join(ROBOTS_DIR, "import-export")
 TASKS_DIR = os.path.join(SOL_DIR, "tasks")
 ARTIFACT_DIR = os.path.join(BASE_DIR, "artifact-management")
 SYSTEM_LOGS_DIR = os.path.join(BASE_DIR, "system-logs")
 os.makedirs(SOL_DIR, exist_ok=True)
 os.makedirs(ROBOTS_DIR, exist_ok=True)
+os.makedirs(ROBOT_CSV_DIR, exist_ok=True)
 os.makedirs(TASKS_DIR, exist_ok=True)
 os.makedirs(ARTIFACT_DIR, exist_ok=True)
 os.makedirs(SYSTEM_LOGS_DIR, exist_ok=True)
@@ -217,6 +219,9 @@ def page_robots_grid_view():
 
     draw.text((260, 116), "<  Solutions", fill="#0f62fe", font=FONT_MD)
     draw.text((260, 140), "Robots", fill="#161616", font=FONT_LG)
+    draw_button(draw, (700, 126, 850, 158), "Download Template")
+    draw_button(draw, (860, 126, 970, 158), "Import CSV", bg="#0f62fe", fg="white")
+    draw_button(draw, (980, 126, 1100, 158), "Export CSV")
 
     draw_input(draw, (260, 180, 520, 214), placeholder="Search by alias, address, model or SN...")
     draw_button(draw, (540, 180, 660, 214), "Add Robot", bg="#0f62fe", fg="white")
@@ -275,6 +280,9 @@ def page_robots_list_view():
 
     draw.text((260, 116), "<  Solutions", fill="#0f62fe", font=FONT_MD)
     draw.text((260, 140), "Robots", fill="#161616", font=FONT_LG)
+    draw_button(draw, (700, 126, 850, 158), "Download Template")
+    draw_button(draw, (860, 126, 970, 158), "Import CSV", bg="#0f62fe", fg="white")
+    draw_button(draw, (980, 126, 1100, 158), "Export CSV")
 
     draw_input(draw, (260, 180, 520, 214), placeholder="Search by alias, address, model or SN...")
     draw_button(draw, (540, 180, 660, 214), "Add Robot", bg="#0f62fe", fg="white")
@@ -495,6 +503,132 @@ def page_robot_power_confirm_modal():
     draw_button(draw, (mx+mw-110, my+mh-60, mx+mw-24, my+mh-28), "Shutdown", bg="#fa4d56", fg="white")
 
     path = os.path.join(ROBOTS_DIR, "05_power_confirm_modal.png")
+    img.save(path)
+    print(f"Saved {os.path.relpath(path, BASE_DIR)}")
+
+# ---------------------------------------------------------------------------
+# Robots / CSV Import & Export (sub-module of Robots)
+# ---------------------------------------------------------------------------
+def draw_robot_csv_base():
+    W, H = 1200, 800
+    img = Image.new("RGB", (W, H), "#f4f4f4")
+    draw = ImageDraw.Draw(img)
+
+    draw_common_header(draw, W)
+    draw_active_solution_bar(draw, W)
+    draw_sidebar(draw, H, active_index=0)
+
+    draw.text((260, 108), "Solutions > Customer A - Site Alpha > Robots", fill="#525252", font=FONT_SM)
+    draw.text((260, 134), "Robots", fill="#161616", font=FONT_LG)
+    draw_button(draw, (700, 126, 850, 158), "Download Template")
+    draw_button(draw, (860, 126, 970, 158), "Import CSV", bg="#0f62fe", fg="white")
+    draw_button(draw, (980, 126, 1100, 158), "Export CSV")
+
+    draw_input(draw, (260, 180, 560, 214), placeholder="Search by alias, address, model or SN...")
+    draw_button(draw, (580, 180, 700, 214), "Add Robot", bg="#0f62fe", fg="white")
+    draw_button(draw, (880, 180, 946, 214), "Sort")
+    draw_button(draw, (966, 180, 1026, 214), "Grid")
+    draw_button(draw, (1036, 180, 1096, 214), "List", bg="#0f62fe", fg="white")
+
+    y = 240
+    draw.rectangle([260, y, 1160, y + 38], fill="#e0e0e0")
+    columns = [("Alias", 278), ("IP", 430), ("Port", 610), ("Model", 700), ("GGR", 820), ("Actions", 1030)]
+    for text, cx in columns:
+        draw.text((cx, y + 10), text, fill="#161616", font=FONT_MD)
+
+    rows = [
+        ("AGV-01", "192.168.1.101", "22", "X100", "3.2.1"),
+        ("AGV-02", "192.168.1.102", "2222", "X100", "3.2.1"),
+        ("Robot-03", "robot-03.local", "22", "X200", ""),
+    ]
+    for i, (alias, ip, port, model, ggr) in enumerate(rows):
+        y = 282 + i * 48
+        draw.rectangle([260, y, 1160, y + 44], fill="white", outline="#e0e0e0", width=1)
+        for text, cx in zip((alias, ip, port, model, ggr), (278, 430, 610, 700, 820)):
+            draw.text((cx, y + 13), text, fill="#161616", font=FONT_SM)
+        draw_button(draw, (1020, y + 7, 1090, y + 35), "Details", font=FONT_SM)
+    return img, draw
+
+
+def page_robot_csv_actions():
+    img, draw = draw_robot_csv_base()
+    draw.text((260, 454), "Export includes all robots in this solution.", fill="#525252", font=FONT_SM)
+    draw.text((260, 476), "Search, sorting and selection do not change the export scope.", fill="#525252", font=FONT_SM)
+    path = os.path.join(ROBOT_CSV_DIR, "01_robots_actions.png")
+    img.save(path)
+    print(f"Saved {os.path.relpath(path, BASE_DIR)}")
+
+
+def draw_robot_csv_modal(title, height=560):
+    img, draw = draw_robot_csv_base()
+    W, H = img.size
+    draw.rectangle([0, 0, W, H], fill="#00000080")
+    mx, my, mw = 280, 120, 680
+    draw.rectangle([mx, my, mx + mw, my + height], fill="white", outline="#c6c6c6", width=1)
+    draw.text((mx + 24, my + 20), title, fill="#161616", font=FONT_LG)
+    return img, draw, mx, my, mw, height
+
+
+def page_robot_csv_import_select():
+    img, draw, mx, my, mw, mh = draw_robot_csv_modal("Import Robots")
+    draw.text((mx + 24, my + 58), "Upload a CSV file to add robots to this solution.", fill="#525252", font=FONT_MD)
+    draw.text((mx + 24, my + 84), "Required: Robot Name, IP. Optional: Port (defaults to 22).", fill="#525252", font=FONT_SM)
+    draw.text((mx + 24, my + 106), "IP supports the existing IPv4 and mDNS address formats.", fill="#525252", font=FONT_SM)
+    draw_button(draw, (mx + mw - 190, my + 54, mx + mw - 24, my + 86), "Download Template")
+
+    dz = [mx + 24, my + 146, mx + mw - 24, my + 340]
+    draw.rectangle(dz, fill="#f4f4f4", outline="#8d8d8d", width=2)
+    draw.text((mx + 220, my + 174), "Drop a .csv file here", fill="#525252", font=FONT_MD)
+    draw_button(draw, (mx + 260, my + 214, mx + 390, my + 248), "Browse files")
+    draw.text((mx + 196, my + 264), "Example: AGV-01,192.168.1.101,22", fill="#8d8d8d", font=FONT_SM)
+
+    draw.rectangle([mx + 24, my + 360, mx + mw - 24, my + 420], fill="#edf5ff", outline="#0f62fe", width=1)
+    draw.text((mx + 40, my + 374), "robots.csv", fill="#161616", font=FONT_MD)
+    draw.text((mx + 40, my + 396), "0.4 KiB", fill="#525252", font=FONT_SM)
+    draw_button(draw, (mx + mw - 150, my + 374, mx + mw - 40, my + 404), "Change file", font=FONT_SM)
+
+    draw_button(draw, (mx + mw - 220, my + mh - 60, mx + mw - 120, my + mh - 28), "Cancel")
+    draw_button(draw, (mx + mw - 110, my + mh - 60, mx + mw - 24, my + mh - 28), "Import", bg="#0f62fe", fg="white")
+    path = os.path.join(ROBOT_CSV_DIR, "02_import_csv_select.png")
+    img.save(path)
+    print(f"Saved {os.path.relpath(path, BASE_DIR)}")
+
+
+def page_robot_csv_import_result():
+    img, draw, mx, my, mw, mh = draw_robot_csv_modal("Import Robots", height=540)
+    draw.rectangle([mx + 24, my + 62, mx + mw - 24, my + 126], fill="#fff8e1", outline="#f1c21b", width=1)
+    draw.text((mx + 40, my + 76), "Import completed", fill="#161616", font=FONT_MD)
+    draw.text((mx + 40, my + 100), "2 imported, 2 skipped", fill="#8a3b00", font=FONT_MD)
+
+    y = my + 154
+    draw.rectangle([mx + 24, y, mx + mw - 24, y + 38], fill="#e0e0e0")
+    draw.text((mx + 42, y + 10), "Row", fill="#161616", font=FONT_MD)
+    draw.text((mx + 130, y + 10), "Reason", fill="#161616", font=FONT_MD)
+    reasons = [
+        ("3", "A robot with address 10.0.0.1:22 already exists."),
+        ("5", "Port must be an integer between 1 and 65535."),
+    ]
+    for i, (row, reason) in enumerate(reasons):
+        y = my + 196 + i * 58
+        draw.rectangle([mx + 24, y, mx + mw - 24, y + 54], fill="white", outline="#e0e0e0", width=1)
+        draw.text((mx + 42, y + 18), row, fill="#161616", font=FONT_SM)
+        draw.text((mx + 130, y + 18), reason, fill="#525252", font=FONT_SM)
+
+    draw.text((mx + 24, my + 330), "Valid rows were added. Existing robots were not changed.", fill="#525252", font=FONT_SM)
+    draw_button(draw, (mx + mw - 250, my + mh - 60, mx + mw - 120, my + mh - 28), "Import another")
+    draw_button(draw, (mx + mw - 110, my + mh - 60, mx + mw - 24, my + mh - 28), "Close", bg="#0f62fe", fg="white")
+    path = os.path.join(ROBOT_CSV_DIR, "03_import_csv_result.png")
+    img.save(path)
+    print(f"Saved {os.path.relpath(path, BASE_DIR)}")
+
+
+def page_robot_csv_export():
+    img, draw = draw_robot_csv_base()
+    draw.rectangle([730, 500, 1140, 590], fill="#161616", outline="#393939", width=1)
+    draw.text((752, 518), "Export complete", fill="white", font=FONT_MD)
+    draw.text((752, 546), "Robot list exported.", fill="#c6c6c6", font=FONT_SM)
+    draw.text((752, 568), "robots-customer-a-2026-12-10T04-33-36-000Z.csv", fill="#78a9ff", font=FONT_SM)
+    path = os.path.join(ROBOT_CSV_DIR, "04_export_csv.png")
     img.save(path)
     print(f"Saved {os.path.relpath(path, BASE_DIR)}")
 
@@ -2458,6 +2592,10 @@ if __name__ == "__main__":
     page_robot_detail_modal()
     page_robot_power_confirm_modal()
     page_robot_diagnostics_modal()
+    page_robot_csv_actions()
+    page_robot_csv_import_select()
+    page_robot_csv_import_result()
+    page_robot_csv_export()
 
     # Tasks (sub-module of Solution Management)
     page_tasks_list()

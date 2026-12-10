@@ -165,6 +165,9 @@ function buildRobotInfoKey(solutionId: string, robotId: string): string;
 | GET | `/api/solutions/:solutionId/robots/info` | List robots with basic info (RobotWithBasicInfo) |
 | GET | `/api/solutions/:solutionId/robots/info/:robotId` | Get single robot with basic info |
 | GET | `/api/solutions/:solutionId/robots/memstore-key/:robotId` | Get mem_store key for robot |
+| GET | `/api/solutions/:solutionId/robots/csv-template` | Download robot CSV import template |
+| GET | `/api/solutions/:solutionId/robots/export` | Export all robots and populated dynamic info columns as CSV |
+| POST | `/api/solutions/:solutionId/robots/import` | Import robot definitions from multipart CSV file |
 | GET | `/api/solutions/:solutionId/robots/:robotId` | Get robot by ID (StoredRobotData) |
 | POST | `/api/solutions/:solutionId/robots` | Create robot |
 | PUT | `/api/solutions/:solutionId/robots/:robotId` | Update robot |
@@ -174,6 +177,8 @@ function buildRobotInfoKey(solutionId: string, robotId: string): string;
 `POST .../power` 请求体为 `{ "action": "shutdown" | "reboot" }`（其他取值返回 `400 INVALID_INPUT`）。该接口为**即时动作**，不创建 flow：路由委托 `RobotPowerService` 解析机器人存储地址后直接执行 `RobotPowerTask`，成功返回 `{ ok: true, robotId, action }`。由于 `RobotPowerTask` 对任何失败（机器人不可达、SSH 连接中断、命令返回非 0 退出码）均忽略并返回成功，电源动作本身不会产生错误响应；仅在请求层面出错时（如机器人记录不存在返回 `ROBOT_NOT_FOUND`，或其余异常返回 `502 POWER_ACTION_FAILED`）才返回错误。
 
 `PUT .../robots/:robotId` 的地址更新语义：若 `address` 不含端口且同时提供 `port`，使用显式 `port`；若 `address` 内已包含端口，则以 `address` 中的端口为准。
+
+机器人 CSV 的模板、导入和导出由独立 `RobotCsvService` 复用 `RobotService.list()` / `create()` / `getRobotInfoList()` 实现，不直接操作 ObjectStore，也不创建任务 flow。`csv-template` 与 `export` 静态 GET 路由必须注册在 `GET /:robotId` 之前。导入采用逐行跳过策略，导出动态省略整列为空的可选字段；完整接口、结果 Schema、前端状态机和时序见[机器人列表 CSV 导入导出设计](robot_csv_import_export_design.md)。
 
 ### 3.5 MemStore 服务接口（MemStore）
 
@@ -992,7 +997,7 @@ v1/solutions/{solutionId}/{feature-namespace}/{resourceId}
 - **Breadcrumb**: Navigation breadcrumb showing "Solutions > {Solution Name} > Robots".
 - **Table columns**: `alias` (inline-editable), `address` (displayed as `<host>:<port>`, e.g. `192.168.1.101:22`), `model`, `robotSN`, `thingsId`, `megaCosmOSVersion`, action column (Shutdown, Reboot, View Details, Delete).
 - **Grid view**: Card layout showing robot alias, address, model, SN, OS version, plus Shutdown / Reboot icon buttons at the bottom of each card.
-- **Toolbar**: Search input (filter by alias/address/model/SN substring), "Add Robot" button, view mode toggle (grid/list).
+- **Toolbar**: Search input (filter by alias/address/model/SN substring), "Add Robot" button, view mode toggle (grid/list). The page title area also provides "Download Template", "Import CSV" and "Export CSV"; export is disabled for an empty list.
 - **Batch selection**: Checkbox per row; "Batch Delete" danger button appears in toolbar when items selected.
 - **Notifications**: Success/error notifications auto-dismiss after 5 seconds.
 - **Empty state**: Illustration and "Add your first robot" button.
@@ -1000,7 +1005,7 @@ v1/solutions/{solutionId}/{feature-namespace}/{resourceId}
 ### 9.8 Add Robot Modal
 
 - **Single add form**: `address` input (format: `<IP>:<port>` or `<mDNS>:<port>`, port optional defaults to 22), `alias` input (pre-filled with auto-generated default like "Robot-1", "Robot-2").
-- **No batch add tab**: Batch add has been removed from the UI; users add robots one at a time.
+- **No batch add tab**: Batch add has been removed from the Add Robot modal; users add robots one at a time there. Bulk creation is provided separately through the "Import Robots" CSV modal, whose invalid/duplicate rows are skipped without overwriting existing robots. See `documents/design/robot_csv_import_export_design.md`.
 - **Confirm button**: "Add", closes modal and refreshes list on success.
 
 ### 9.9 Robot Detail Modal

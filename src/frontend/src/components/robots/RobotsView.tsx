@@ -17,8 +17,15 @@ import {
 import { Grid, List, SortAscending, SortDescending, ArrowsVertical, Power, Restart } from "@carbon/react/icons";
 import { useRobots } from "../../hooks/useRobots.js";
 import { RobotDefinition, formatAddressDisplay, formatInfoValue } from "../../types/robot.js";
-import { sendRobotPowerAction, type RobotPowerAction } from "../../api/robotApi.js";
+import {
+  sendRobotPowerAction,
+  fetchRobotCsvTemplate,
+  exportRobotsCsv,
+  downloadBlob,
+  type RobotPowerAction,
+} from "../../api/robotApi.js";
 import AddRobotModal from "./AddRobotModal.js";
+import ImportRobotsModal from "./ImportRobotsModal.js";
 import RobotDetailModal from "./RobotDetailModal.js";
 import RobotDiagnosticsModal from "./RobotDiagnosticsModal.js";
 import { useActiveSolution } from "../../hooks/useActiveSolution.js";
@@ -61,6 +68,7 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
     loading,
     error,
     addRobot,
+    importRobots,
     editRobot,
     removeRobot,
     removeRobotsBatch,
@@ -71,6 +79,9 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [addOpen, setAddOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [templateDownloading, setTemplateDownloading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [detailRobotId, setDetailRobotId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -198,6 +209,33 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
       showToast("error", "Failed to batch delete", (err as Error).message, 0);
     } finally {
       setBatchDeleteOpen(false);
+    }
+  };
+
+  const handleDownloadTemplate = async () => {
+    setTemplateDownloading(true);
+    try {
+      const blob = await fetchRobotCsvTemplate(solutionId);
+      downloadBlob(blob, "robot-import-template.csv");
+    } catch (err) {
+      showToast("error", "Template download failed", (err as Error).message, 0);
+    } finally {
+      setTemplateDownloading(false);
+    }
+  };
+
+  const handleExport = async () => {
+    if (robots.length === 0 || exporting) return;
+    setExporting(true);
+    try {
+      const blob = await exportRobotsCsv(solutionId);
+      const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+      downloadBlob(blob, `robots-${solutionId}-${timestamp}.csv`);
+      showToast("success", "Export complete", "Robot list exported.");
+    } catch (err) {
+      showToast("error", "Export failed", (err as Error).message, 0);
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -407,7 +445,7 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
       ),
       alias:
         editingAliasId === r.id ? (
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <div data-robot-alias-editor style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <span
               style={{
                 width: 8,
@@ -434,6 +472,7 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
           </div>
         ) : (
           <span
+            data-robot-alias-editor
             onDoubleClick={() => handleAliasEditStart(r)}
             style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: "0.5rem" }}
             title="Double-click to edit"
@@ -532,7 +571,8 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
                     if (
                       target.tagName === "INPUT" ||
                       target.tagName === "BUTTON" ||
-                      target.closest("button")
+                      target.closest("button") ||
+                      target.closest("[data-robot-alias-editor]")
                     ) {
                       return;
                     }
@@ -598,9 +638,33 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
           justifyContent: "space-between",
           alignItems: "center",
           marginBottom: "1rem",
+          gap: "1rem",
+          flexWrap: "wrap",
         }}
       >
         <h3>Robots</h3>
+        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+          <Button
+            kind="tertiary"
+            size="sm"
+            onClick={() => void handleDownloadTemplate()}
+            disabled={templateDownloading}
+          >
+            Download Template
+          </Button>
+          <Button kind="secondary" size="sm" onClick={() => setImportOpen(true)}>
+            Import CSV
+          </Button>
+          <Button
+            kind="tertiary"
+            size="sm"
+            onClick={() => void handleExport()}
+            disabled={robots.length === 0 || exporting}
+            title={robots.length === 0 ? "No robots to export" : undefined}
+          >
+            Export CSV
+          </Button>
+        </div>
       </div>
 
       {robots.length === 0 ? (
@@ -682,6 +746,14 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
 
           {viewMode === "grid" ? renderGridView() : renderListView()}
         </>
+      )}
+
+      {importOpen && (
+        <ImportRobotsModal
+          onClose={() => setImportOpen(false)}
+          onImport={importRobots}
+          onDownloadTemplate={handleDownloadTemplate}
+        />
       )}
 
       <AddRobotModal

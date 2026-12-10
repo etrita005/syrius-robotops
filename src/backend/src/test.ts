@@ -3146,6 +3146,8 @@ import { RobotService } from "./services/robotService.js";
 import { ArtifactService } from "./services/artifactService.js";
 import { createSolutionRoutes } from "./routes/solutionRoutes.js";
 import { createRobotRoutes } from "./routes/robotRoutes.js";
+import { RobotCsvService, parseCsvRecords } from "./services/robotCsvService.js";
+import type { RobotWithBasicInfo } from "./services/robotService.js";
 import type { SolutionMeta } from "./types/solution.js";
 import type { StoredRobotData } from "./types/robot.js";
 import type { ArtifactMeta } from "./types/artifact.js";
@@ -4787,6 +4789,655 @@ describe("Robot Routes - API", () => {
     assert.equal(body.ok, true);
     assert.equal(body.robotId, robot.id);
     assert.equal(body.action, "shutdown");
+  });
+});
+
+describe("Robot CSV Import/Export", () => {
+  const robotServiceInstances: RobotService[] = [];
+
+  afterEach(() => {
+    while (robotServiceInstances.length) {
+      robotServiceInstances.pop()!.memStore.destroy();
+    }
+  });
+
+  const EMPTY_BASIC_INFO: RobotBasicInfo = {
+    model: "",
+    robotSn: "",
+    thingsId: "",
+    vendorId: "",
+    productId: "",
+    mainBoardSn: "",
+    mainBoardId: "",
+    mainSomSn: "",
+  };
+
+  const EMPTY_SOFTWARE_INFO: RobotSoftwareInfo = {
+    movebaseVersion: "",
+    minimalSystemVersion: "",
+    ggrVersion: "",
+    l4tVersion: "",
+  };
+
+  function makeRobotInfo(params: {
+    id: string;
+    alias: string;
+    address: string;
+    port?: number;
+    basicInfo?: Partial<RobotBasicInfo> | null;
+    softwareInfo?: Partial<RobotSoftwareInfo> | null;
+  }): RobotWithBasicInfo {
+    const port = params.port ?? 22;
+    return {
+      id: params.id,
+      address: params.address,
+      addressType: params.address.includes(".") ? "ip" : "mdns",
+      alias: params.alias,
+      port,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      basicInfo: params.basicInfo === null ? null : { ...EMPTY_BASIC_INFO, ...params.basicInfo },
+      softwareInfo: params.softwareInfo === null ? null : { ...EMPTY_SOFTWARE_INFO, ...params.softwareInfo },
+      basicInfoFetchedAt: null,
+    };
+  }
+
+  function fakeRobotService(robots: RobotWithBasicInfo[]): RobotService {
+    return {
+      getRobotInfoList: async () => robots,
+      list: async () =>
+        robots.map((robot) => ({
+          id: robot.id,
+          address: robot.address,
+          addressType: robot.addressType,
+          alias: robot.alias,
+          port: robot.port,
+          createdAt: robot.createdAt,
+          updatedAt: robot.updatedAt,
+        })),
+      create: async () => {
+        throw new Error("create is not expected in export tests");
+      },
+    } as unknown as RobotService;
+  }
+
+  async function createImportContext() {
+    const services = createEnhancedTestServices();
+    const solution = await services.solutionService.create({ name: "CSV Import Solution" });
+    robotServiceInstances.push(services.robotService);
+    const csvService = new RobotCsvService(services.robotService);
+    return { ...services, solution, csvService };
+  }
+
+  function parseDataRecords(csv: string): string[][] {
+    const withoutBom = csv.replace(/^\uFEFF/, "");
+    return parseCsvRecords(withoutBom).slice(1).map((record) => record.cells);
+  }
+
+  describe("template and parsing", () => {
+    it("TC-ROB-CSV-001: template body has a single BOM and no example rows", () => {
+      const csvService = new RobotCsvService(fakeRobotService([]));
+      const template = csvService.getTemplate();
+      assert.equal(template, "\uFEFFRobot Name,IP,Port\r\n");
+      assert.equal(template.split("\uFEFF").length - 1, 1);
+      assert.equal(parseCsvRecords(template.replace(/^\uFEFF/, "")).length, 1);
+    });
+
+    it("TC-ROB-CSV-004: parses BOM, CRLF and reordered case-insensitive headers", async () => {
+      const { csvService, solution } = await createImportContext();
+      const content = Buffer.from(
+        "\uFEFFport,ip,robot name\r\n2222,robot-02.local,AGV-02\r\n",
+        "utf8"
+      );
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.importedCount, 1);
+      assert.equal(result.imported[0].robot.alias, "AGV-02");
+      assert.equal(result.imported[0].robot.address, "robot-02.local");
+      assert.equal(result.imported[0].robot.port, 2222);
+      assert.equal(result.imported[0].robot.addressType, "mdns");
+    });
+
+    it("TC-ROB-CSV-006: tracks the physical start line for multi-line fields", async () => {
+      const { csvService, solution } = await createImportContext();
+      const content = Buffer.from(
+        'Robot Name,IP,Port\r\n"Multi\r\nLine",10.0.0.5,22\r\nBad,10.0.0.6,abc\r\n',
+        "utf8"
+      );
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.importedCount, 1);
+      assert.equal(result.imported[0].row, 2);
+      assert.equal(result.imported[0].robot.alias, "Multi\nLine");
+      assert.equal(result.skippedCount, 1);
+      assert.equal(result.skipped[0].row, 4);
+      assert.equal(result.skipped[0].code, "INVALID_PORT");
+    });
+
+    it("TC-ROB-CSV-008: rejects an unterminated quoted field", async () => {
+      const { csvService, solution, robotService } = await createImportContext();
+      const content = Buffer.from('Robot Name,IP\r\n"AGV,10.0.0.1\r\n', "utf8");
+      await assert.rejects(() => csvService.importCsv(solution.id, content), { code: "INVALID_CSV" });
+      assert.equal((await robotService.list(solution.id)).length, 0);
+    });
+
+    it("TC-ROB-CSV-009: rejects a file missing the IP header", async () => {
+      const { csvService, solution, robotService } = await createImportContext();
+      const content = Buffer.from("Robot Name,Port\r\nAGV,22\r\n", "utf8");
+      await assert.rejects(() => csvService.importCsv(solution.id, content), { code: "INVALID_CSV_HEADERS" });
+      assert.equal((await robotService.list(solution.id)).length, 0);
+    });
+
+    it("TC-ROB-CSV-010: rejects unknown and duplicate headers", async () => {
+      const { csvService, solution, robotService } = await createImportContext();
+      const unknown = Buffer.from("Robot Name,IP,Notes\r\nAGV,10.0.0.1,x\r\n", "utf8");
+      await assert.rejects(() => csvService.importCsv(solution.id, unknown), { code: "INVALID_CSV_HEADERS" });
+      const duplicate = Buffer.from("Robot Name,IP,ip\r\nAGV,10.0.0.1,10.0.0.2\r\n", "utf8");
+      await assert.rejects(() => csvService.importCsv(solution.id, duplicate), { code: "INVALID_CSV_HEADERS" });
+      assert.equal((await robotService.list(solution.id)).length, 0);
+    });
+
+    it("TC-ROB-CSV-011: rejects empty input and ignores blank data rows", async () => {
+      const { csvService, solution } = await createImportContext();
+      await assert.rejects(() => csvService.importCsv(solution.id, Buffer.alloc(0)), { code: "EMPTY_CSV" });
+      await assert.rejects(() => csvService.importCsv(solution.id, Buffer.from("\r\n\r\n", "utf8")), {
+        code: "EMPTY_CSV",
+      });
+
+      const content = Buffer.from(
+        "Robot Name,IP\r\n\r\nAGV-A,10.0.0.1\r\n\r\nAGV-B,10.0.0.2\r\n\r\n",
+        "utf8"
+      );
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.totalRows, 2);
+      assert.equal(result.importedCount, 2);
+      assert.equal(result.skippedCount, 0);
+    });
+  });
+
+  describe("import rows", () => {
+    it("TC-ROB-CSV-002: imports a minimal file with the default port", async () => {
+      const { csvService, solution, robotService } = await createImportContext();
+      const content = Buffer.from("Robot Name,IP\r\nAGV-01,192.168.1.10\r\n", "utf8");
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.totalRows, 1);
+      assert.equal(result.importedCount, 1);
+      assert.equal(result.skippedCount, 0);
+      const [robot] = await robotService.list(solution.id);
+      assert.equal(robot.alias, "AGV-01");
+      assert.equal(robot.address, "192.168.1.10");
+      assert.equal(robot.port, 22);
+      assert.equal(robot.addressType, "ip");
+    });
+
+    it("TC-ROB-CSV-003: imports an mDNS host with an explicit port", async () => {
+      const { csvService, solution } = await createImportContext();
+      const content = Buffer.from("Robot Name,IP,Port\r\nAGV-02,robot-02.local,2222\r\n", "utf8");
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.importedCount, 1);
+      assert.equal(result.imported[0].robot.port, 2222);
+      assert.equal(result.imported[0].robot.addressType, "mdns");
+      assert.equal(result.imported[0].robot.alias, "AGV-02");
+    });
+
+    it("TC-ROB-CSV-005: round-trips comma, quote and Unicode names", async () => {
+      const { csvService, solution } = await createImportContext();
+      const name = '搬运, AGV "甲"';
+      const content = Buffer.from(`Robot Name,IP\r\n"${name.replace(/"/g, '""')}",10.0.0.9\r\n`, "utf8");
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.importedCount, 1);
+      assert.equal(result.imported[0].robot.alias, name);
+
+      const exported = await csvService.exportCsv(solution.id);
+      const rows = parseDataRecords(exported);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0][0], name);
+    });
+
+    it("TC-ROB-CSV-007: rejects invalid UTF-8 without changing the list", async () => {
+      const { csvService, solution, robotService } = await createImportContext();
+      const content = Buffer.from([0xff, 0xfe, 0x00, 0x41]);
+      await assert.rejects(() => csvService.importCsv(solution.id, content), { code: "INVALID_CSV" });
+      assert.equal((await robotService.list(solution.id)).length, 0);
+    });
+
+    it("TC-ROB-CSV-012: enforces the 1 MiB and 1000 data-row limits", async () => {
+      const { csvService, solution } = await createImportContext();
+      const tooLarge = Buffer.alloc(1024 * 1024 + 1, "a");
+      await assert.rejects(() => csvService.importCsv(solution.id, tooLarge), { code: "CSV_FILE_TOO_LARGE" });
+
+      const lines = ["Robot Name,IP"];
+      for (let i = 0; i < 1001; i += 1) {
+        lines.push(`AGV-${i},10.1.${Math.floor(i / 255)}.${i % 255}`);
+      }
+      await assert.rejects(
+        () => csvService.importCsv(solution.id, Buffer.from(lines.join("\r\n"), "utf8")),
+        { code: "CSV_TOO_MANY_ROWS" }
+      );
+    });
+
+    it("TC-ROB-CSV-013: validates each row and continues after skipping", async () => {
+      const { csvService, solution } = await createImportContext();
+      const longName = "N".repeat(129);
+      const content = Buffer.from(
+        [
+          "Robot Name,IP,Port",
+          "Good1,10.0.0.1,22",
+          ",10.0.0.2,22",
+          `${longName},10.0.0.3,22`,
+          "EmptyAddr,,22",
+          "ColonAddr,10.0.0.4:22,22",
+          "BadPort,10.0.0.5,abc",
+          "ZeroPort,10.0.0.6,0",
+          "BigPort,10.0.0.7,65536",
+          "Good2,10.0.0.8,2222",
+        ].join("\r\n") + "\r\n",
+        "utf8"
+      );
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.totalRows, 9);
+      assert.equal(result.importedCount, 2);
+      assert.equal(result.skippedCount, 7);
+      assert.deepEqual(result.imported.map((item) => item.robot.alias), ["Good1", "Good2"]);
+      assert.deepEqual(result.skipped.map((item) => item.row), [3, 4, 5, 6, 7, 8, 9]);
+      assert.deepEqual(result.skipped.map((item) => item.code), [
+        "INVALID_NAME",
+        "INVALID_NAME",
+        "INVALID_ADDRESS",
+        "INVALID_ADDRESS",
+        "INVALID_PORT",
+        "INVALID_PORT",
+        "INVALID_PORT",
+      ]);
+    });
+
+    it("TC-ROB-CSV-014: pads missing trailing fields and rejects surplus fields", async () => {
+      const { csvService, solution } = await createImportContext();
+      const content = Buffer.from(
+        "Robot Name,IP,Port\r\nShort,10.0.0.1\r\nToo,10.0.0.2,22,extra\r\n",
+        "utf8"
+      );
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.totalRows, 2);
+      assert.equal(result.importedCount, 1);
+      assert.equal(result.imported[0].robot.port, 22);
+      assert.equal(result.skippedCount, 1);
+      assert.equal(result.skipped[0].row, 3);
+      assert.equal(result.skipped[0].code, "INVALID_COLUMN_COUNT");
+    });
+
+    it("TC-ROB-CSV-015: skips existing addresses without overwriting the alias", async () => {
+      const { csvService, solution, robotService } = await createImportContext();
+      await robotService.create(solution.id, { address: "10.0.0.1:22", alias: "Original" });
+      const content = Buffer.from(
+        "Robot Name,IP,Port\r\nNew Name,10.0.0.1,22\r\nFresh,10.0.0.2,22\r\n",
+        "utf8"
+      );
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.importedCount, 1);
+      assert.equal(result.skippedCount, 1);
+      assert.equal(result.skipped[0].code, "DUPLICATE_ADDRESS");
+      const robots = await robotService.list(solution.id);
+      const original = robots.find((robot) => robot.address === "10.0.0.1");
+      assert.equal(original?.alias, "Original");
+    });
+
+    it("TC-ROB-CSV-016: treats an omitted port as 22 for duplicate detection", async () => {
+      const { csvService, solution, robotService } = await createImportContext();
+      await robotService.create(solution.id, { address: "10.0.0.1:22" });
+      const content = Buffer.from("Robot Name,IP,Port\r\nAGV,10.0.0.1,\r\n", "utf8");
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.importedCount, 0);
+      assert.equal(result.skippedCount, 1);
+      assert.equal(result.skipped[0].code, "DUPLICATE_ADDRESS");
+    });
+
+    it("TC-ROB-CSV-017: imports the first file occurrence and skips later duplicates", async () => {
+      const { csvService, solution } = await createImportContext();
+      const content = Buffer.from(
+        "Robot Name,IP,Port\r\nDupA,10.0.0.1,22\r\nMid,10.0.0.2,22\r\nDupB,10.0.0.1,22\r\n",
+        "utf8"
+      );
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.importedCount, 2);
+      assert.deepEqual(result.imported.map((item) => item.robot.alias), ["DupA", "Mid"]);
+      assert.equal(result.skippedCount, 1);
+      assert.equal(result.skipped[0].row, 4);
+      assert.equal(result.skipped[0].code, "DUPLICATE_ADDRESS");
+    });
+
+    it("TC-ROB-CSV-018: returns a normal result when every row is skipped", async () => {
+      const { csvService, solution, robotService } = await createImportContext();
+      await robotService.create(solution.id, { address: "10.0.0.1:22", alias: "Original" });
+      const content = Buffer.from(
+        "Robot Name,IP,Port\r\nOther,10.0.0.1,22\r\nAnother,10.0.0.1,22\r\n",
+        "utf8"
+      );
+      const result = await csvService.importCsv(solution.id, content);
+      assert.equal(result.ok, true);
+      assert.equal(result.totalRows, 2);
+      assert.equal(result.importedCount, 0);
+      assert.equal(result.skippedCount, 2);
+      assert.deepEqual(result.imported, []);
+      const robots = await robotService.list(solution.id);
+      assert.equal(robots.length, 1);
+      assert.equal(robots[0].alias, "Original");
+    });
+  });
+
+  describe("export", () => {
+    it("TC-ROB-CSV-019: exports fixed columns and every basic-info field in order", async () => {
+      const csvService = new RobotCsvService(
+        fakeRobotService([
+          makeRobotInfo({
+            id: "robot-a",
+            alias: "AGV-A",
+            address: "10.0.0.1",
+            port: 22,
+            basicInfo: {
+              model: "Model-A",
+              robotSn: "SN-A",
+              thingsId: "Thing-A",
+              vendorId: "Vendor-A",
+              productId: "Product-A",
+              mainBoardSn: "MainboardSN-A",
+              mainBoardId: "MainboardID-A",
+              mainSomSn: "MainSomSN-A",
+            },
+          }),
+          makeRobotInfo({ id: "robot-b", alias: "AGV-B", address: "10.0.0.2", port: 2222 }),
+        ])
+      );
+      const exported = await csvService.exportCsv("sol");
+      const records = parseCsvRecords(exported.replace(/^\uFEFF/, ""));
+      assert.deepEqual(records[0].cells, [
+        "Robot Name",
+        "IP",
+        "Port",
+        "Model",
+        "Robot SN",
+        "ThingId",
+        "VendorId",
+        "ProductId",
+        "Mainboard SN",
+        "Mainboard ID",
+        "Main SOM SN",
+      ]);
+      assert.equal(records.length, 3);
+      assert.deepEqual(records[1].cells.slice(0, 3), ["AGV-A", "10.0.0.1", "22"]);
+      assert.deepEqual(records[1].cells.slice(3), [
+        "Model-A",
+        "SN-A",
+        "Thing-A",
+        "Vendor-A",
+        "Product-A",
+        "MainboardSN-A",
+        "MainboardID-A",
+        "MainSomSN-A",
+      ]);
+      assert.deepEqual(records[2].cells.slice(0, 3), ["AGV-B", "10.0.0.2", "2222"]);
+    });
+
+    it("TC-ROB-CSV-020: exports only L4T, Movebase and GGR software versions", async () => {
+      const csvService = new RobotCsvService(
+        fakeRobotService([
+          makeRobotInfo({
+            id: "robot-a",
+            alias: "AGV-A",
+            address: "10.0.0.1",
+            softwareInfo: {
+              l4tVersion: "L4T-1",
+              movebaseVersion: "MB-1",
+              ggrVersion: "GGR-1",
+              minimalSystemVersion: "MIN-1",
+            },
+          }),
+        ])
+      );
+      const exported = await csvService.exportCsv("sol");
+      const records = parseCsvRecords(exported.replace(/^\uFEFF/, ""));
+      assert.deepEqual(records[0].cells, [
+        "Robot Name",
+        "IP",
+        "Port",
+        "L4T",
+        "Movebase",
+        "GGR",
+      ]);
+      assert.deepEqual(records[1].cells.slice(3), ["L4T-1", "MB-1", "GGR-1"]);
+      assert.ok(!exported.includes("minimalSystemVersion"));
+      assert.ok(!exported.includes("megacosmOS"));
+    });
+
+    it("TC-ROB-CSV-021: keeps populated optional columns and leaves gaps empty", async () => {
+      const csvService = new RobotCsvService(
+        fakeRobotService([
+          makeRobotInfo({
+            id: "robot-a",
+            alias: "AGV-A",
+            address: "10.0.0.1",
+            basicInfo: { model: "Model-A" },
+            softwareInfo: { ggrVersion: "GGR-A" },
+          }),
+          makeRobotInfo({ id: "robot-b", alias: "AGV-B", address: "10.0.0.2" }),
+        ])
+      );
+      const exported = await csvService.exportCsv("sol");
+      const records = parseCsvRecords(exported.replace(/^\uFEFF/, ""));
+      assert.deepEqual(records[0].cells, ["Robot Name", "IP", "Port", "Model", "GGR"]);
+      assert.deepEqual(records[1].cells, ["AGV-A", "10.0.0.1", "22", "Model-A", "GGR-A"]);
+      assert.deepEqual(records[2].cells, ["AGV-B", "10.0.0.2", "22", "", ""]);
+      assert.ok(!records[0].cells.includes("L4T"));
+    });
+
+    it("TC-ROB-CSV-022: whitespace and placeholder values do not create columns", async () => {
+      const csvService = new RobotCsvService(
+        fakeRobotService([
+          makeRobotInfo({
+            id: "robot-a",
+            alias: "AGV-A",
+            address: "10.0.0.1",
+            basicInfo: { model: "   " },
+            softwareInfo: { ggrVersion: "..." },
+          }),
+        ])
+      );
+      const exported = await csvService.exportCsv("sol");
+      const records = parseCsvRecords(exported.replace(/^\uFEFF/, ""));
+      assert.deepEqual(records[0].cells, ["Robot Name", "IP", "Port"]);
+      assert.ok(!exported.includes("..."));
+    });
+
+    it("TC-ROB-CSV-023: exports an empty solution as a header-only file", async () => {
+      const csvService = new RobotCsvService(fakeRobotService([]));
+      const exported = await csvService.exportCsv("sol");
+      assert.equal(exported, "\uFEFFRobot Name,IP,Port\r\n");
+    });
+
+    it("TC-ROB-CSV-026: escapes commas, quotes, newlines and Unicode", async () => {
+      const alias = 'Line1, "Quote"\nLine2 中文';
+      const csvService = new RobotCsvService(
+        fakeRobotService([
+          makeRobotInfo({
+            id: "robot-a",
+            alias,
+            address: "10.0.0.1",
+            basicInfo: { model: "Model,One" },
+          }),
+        ])
+      );
+      const exported = await csvService.exportCsv("sol");
+      const records = parseCsvRecords(exported.replace(/^\uFEFF/, ""));
+      assert.equal(records.length, 2);
+      assert.equal(records[1].cells[0], alias);
+      assert.equal(records[1].cells[3], "Model,One");
+    });
+
+    it("TC-ROB-CSV-025: an exported file can be re-imported without dynamic data", async () => {
+      const exportService = new RobotCsvService(
+        fakeRobotService([
+          makeRobotInfo({
+            id: "robot-a",
+            alias: "Round Trip",
+            address: "10.0.0.1",
+            port: 2222,
+            basicInfo: { model: "Model-A", robotSn: "SN-A" },
+            softwareInfo: { l4tVersion: "L4T-A" },
+          }),
+        ])
+      );
+      const exported = await exportService.exportCsv("solution-a");
+
+      const { csvService, solution, robotService } = await createImportContext();
+      const result = await csvService.importCsv(solution.id, Buffer.from(exported, "utf8"));
+      assert.equal(result.importedCount, 1);
+      assert.equal(result.skippedCount, 0);
+      const [robot] = await robotService.list(solution.id);
+      assert.equal(robot.alias, "Round Trip");
+      assert.equal(robot.address, "10.0.0.1");
+      assert.equal(robot.port, 2222);
+      assert.equal((robot as unknown as Record<string, unknown>).basicInfo, undefined);
+    });
+  });
+
+  describe("routes", () => {
+    function setupCsvApp() {
+      const objStore = new EnhancedObjectStore() as unknown as import("./services/objectStore.js").ObjectStore;
+      const solutionService = new SolutionService(objStore);
+      const engine = createTestTaskFlowEngine(objStore);
+      const sseManager = new SseManager();
+      const memStore = new MemStore();
+      const robotService = new RobotService(objStore, engine, sseManager, memStore);
+      engine.setFlowContext({ memStore });
+      robotServiceInstances.push(robotService);
+      const app = new Hono();
+      app.route("/api/solutions", createSolutionRoutes(solutionService));
+      app.route(
+        "/api/solutions/:solutionId/robots",
+        createRobotRoutes(robotService, new RobotPowerService(robotService, MockRobotPowerTask))
+      );
+      return { app, solutionService, robotService };
+    }
+
+    async function createSolution(app: Hono): Promise<SolutionMeta> {
+      const res = await app.request("/api/solutions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "CSV Route Solution" }),
+      });
+      return (await res.json()) as SolutionMeta;
+    }
+
+    function csvForm(csv: string, fileName = "robots.csv"): FormData {
+      const form = new FormData();
+      form.append("file", new File([csv], fileName, { type: "text/csv" }));
+      return form;
+    }
+
+    it("TC-ROB-CSV-001: serves the template with download headers", async () => {
+      const { app, solutionService } = setupCsvApp();
+      const sol = await solutionService.create({ name: "Template Solution" });
+      const res = await app.request(`/api/solutions/${sol.id}/robots/csv-template`);
+      assert.equal(res.status, 200);
+      assert.match(res.headers.get("Content-Type") ?? "", /text\/csv; charset=utf-8/);
+      assert.match(res.headers.get("Content-Disposition") ?? "", /robot-import-template\.csv/);
+      assert.equal(res.headers.get("Cache-Control"), "no-store");
+      const bytes = Buffer.from(await res.arrayBuffer());
+      assert.equal(bytes.subarray(0, 3).toString("hex"), "efbbbf");
+      assert.equal(bytes.toString("utf8"), "\uFEFFRobot Name,IP,Port\r\n");
+    });
+
+    it("TC-ROB-CSV-002: imports a file through multipart form data", async () => {
+      const { app, solutionService } = setupCsvApp();
+      const sol = await solutionService.create({ name: "Import Solution" });
+      const res = await app.request(`/api/solutions/${sol.id}/robots/import`, {
+        method: "POST",
+        body: csvForm("Robot Name,IP\r\nAGV-01,192.168.1.10\r\n"),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { importedCount: number; totalRows: number };
+      assert.equal(body.totalRows, 1);
+      assert.equal(body.importedCount, 1);
+    });
+
+    it("TC-ROB-CSV-024: export ignores unrelated query parameters", async () => {
+      const { app, solutionService, robotService } = setupCsvApp();
+      const sol = await solutionService.create({ name: "Export Scope Solution" });
+      await robotService.create(sol.id, { address: "10.0.0.1", alias: "AGV-Z" });
+      await robotService.create(sol.id, { address: "10.0.0.2", alias: "AGV-A" });
+      const res = await app.request(
+        `/api/solutions/${sol.id}/robots/export?search=AGV-A&sort=asc&selected=robot-x`
+      );
+      assert.equal(res.status, 200);
+      const rows = parseDataRecords(await res.text());
+      assert.equal(rows.length, 2);
+      assert.deepEqual(rows.map((row) => row[0]), ["AGV-Z", "AGV-A"]);
+    });
+
+    it("TC-ROB-CSV-027: static routes and missing solutions return the expected errors", async () => {
+      const { app, solutionService } = setupCsvApp();
+      const sol = await solutionService.create({ name: "Static Route Solution" });
+
+      const template = await app.request(`/api/solutions/${sol.id}/robots/csv-template`);
+      assert.equal(template.status, 200);
+      const exportRes = await app.request(`/api/solutions/${sol.id}/robots/export`);
+      assert.equal(exportRes.status, 200);
+
+      const missingExport = await app.request("/api/solutions/nonexistent/robots/export");
+      assert.equal(missingExport.status, 404);
+      assert.equal(((await missingExport.json()) as { error: string }).error, "SOLUTION_NOT_FOUND");
+      const missingImport = await app.request("/api/solutions/nonexistent/robots/import", {
+        method: "POST",
+        body: csvForm("Robot Name,IP\r\nAGV,10.0.0.1\r\n"),
+      });
+      assert.equal(missingImport.status, 404);
+      assert.equal(((await missingImport.json()) as { error: string }).error, "SOLUTION_NOT_FOUND");
+    });
+
+    it("TC-ROB-CSV-027b: rejects non-CSV, missing and empty uploads", async () => {
+      const { app, solutionService } = setupCsvApp();
+      const sol = await solutionService.create({ name: "Upload Validation Solution" });
+
+      const unsupported = await app.request(`/api/solutions/${sol.id}/robots/import`, {
+        method: "POST",
+        body: csvForm("Robot Name,IP\r\nAGV,10.0.0.1\r\n", "robots.txt"),
+      });
+      assert.equal(unsupported.status, 400);
+      assert.equal(((await unsupported.json()) as { error: string }).error, "UNSUPPORTED_FILE_TYPE");
+
+      const missing = await app.request(`/api/solutions/${sol.id}/robots/import`, {
+        method: "POST",
+        body: new FormData(),
+      });
+      assert.equal(missing.status, 400);
+      assert.equal(((await missing.json()) as { error: string }).error, "INVALID_INPUT");
+
+      const empty = await app.request(`/api/solutions/${sol.id}/robots/import`, {
+        method: "POST",
+        body: csvForm(""),
+      });
+      assert.equal(empty.status, 400);
+      assert.equal(((await empty.json()) as { error: string }).error, "INVALID_INPUT");
+    });
+
+    it("TC-ROB-CSV-027c: system failures disclose possible earlier imports", async () => {
+      const { app, solutionService, robotService } = setupCsvApp();
+      const sol = await solutionService.create({ name: "Import Failure Solution" });
+      const originalCreate = robotService.create.bind(robotService);
+      robotService.create = async (solutionId, input) => {
+        if (input.alias === "Fail") throw new Error("Simulated storage failure");
+        return originalCreate(solutionId, input);
+      };
+
+      const res = await app.request(`/api/solutions/${sol.id}/robots/import`, {
+        method: "POST",
+        body: csvForm("Robot Name,IP\r\nFirst,10.0.0.1\r\nFail,10.0.0.2\r\n"),
+      });
+      assert.equal(res.status, 500);
+      const body = (await res.json()) as { error: string; message: string };
+      assert.equal(body.error, "ROBOT_IMPORT_FAILED");
+      assert.match(body.message, /Check the robot list before retrying/);
+      const robots = await robotService.list(sol.id);
+      assert.deepEqual(robots.map((robot) => robot.alias), ["First"]);
+    });
   });
 });
 
