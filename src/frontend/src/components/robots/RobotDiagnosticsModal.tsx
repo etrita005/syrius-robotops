@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Modal, Tab, TabList, TabPanel, TabPanels, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tabs, TextInput } from "@carbon/react";
 import type { RobotDefinition } from "../../types/robot.js";
 import { collectFrame, defaultLaserFilterInputs, emptyWindow, expectedSensors, instanceIds, laserTopics, SENSOR_TOPICS, sensorTopics } from "./robotDiagnostics.js";
+import type { LaserFilters, LaserTopic } from "./robotDiagnostics.js";
 
 const statusLabels = {
   idle: "Not started",
@@ -22,9 +23,23 @@ function filterNumber(input: string) {
   return input.trim() === "" ? NaN : Number(input);
 }
 
+function readFilter(inputs: typeof defaultLaserFilterInputs[LaserTopic]) {
+  const minRange = filterNumber(inputs.minRange);
+  const min = filterNumber(inputs.minIntensity);
+  const max = filterNumber(inputs.maxIntensity);
+  const intensityEnabled = inputs.minIntensity.trim() !== "" || inputs.maxIntensity.trim() !== "";
+  const errors = {
+    minRange: Number.isFinite(minRange) && minRange >= 0 ? undefined : "Enter a non-negative finite range.",
+    minIntensity: intensityEnabled && !Number.isFinite(min) ? "Enter a finite minimum or leave both fields blank." : undefined,
+    maxIntensity: intensityEnabled && !Number.isFinite(max) ? "Enter a finite maximum or leave both fields blank."
+      : min > max ? "Maximum must be at least the minimum." : undefined,
+  };
+  return { filter: { minRange, excludedIntensity: intensityEnabled ? { min, max } : undefined }, errors };
+}
+
 export default function RobotDiagnosticsModal({ robot, onClose }: { robot: RobotDefinition; onClose: () => void }) {
   const [period, setPeriod] = useState("1");
-  const [filterInputs, setFilterInputs] = useState({ sensors_laser: defaultLaserFilterInputs, sensors_line_laser: defaultLaserFilterInputs });
+  const [filterInputs, setFilterInputs] = useState(defaultLaserFilterInputs);
   const [status, setStatus] = useState<keyof typeof statusLabels>("idle");
   const [error, setError] = useState("");
   const [result, setResult] = useState(() => ({ window: emptyWindow(), ids: emptyIds() }));
@@ -33,14 +48,8 @@ export default function RobotDiagnosticsModal({ robot, onClose }: { robot: Robot
 
   const periodMs = Number(period) * 1000;
   const validPeriod = periodMs >= 1 && periodMs <= 2_147_483_647;
-  const readFilter = ({ minRange, minIntensity, maxIntensity }: typeof defaultLaserFilterInputs) => ({
-    minRange: filterNumber(minRange), minIntensity: filterNumber(minIntensity), maxIntensity: filterNumber(maxIntensity),
-  });
-  const filters = { sensors_laser: readFilter(filterInputs.sensors_laser), sensors_line_laser: readFilter(filterInputs.sensors_line_laser) };
-  const validFilters = laserTopics.every((topic) => {
-    const filter = filters[topic];
-    return filterKeys.every((key) => Number.isFinite(filter[key])) && filter.minRange >= 0 && filter.minIntensity <= filter.maxIntensity;
-  });
+  const settings = { sensors_laser: readFilter(filterInputs.sensors_laser), sensors_line_laser: readFilter(filterInputs.sensors_line_laser) };
+  const validFilters = laserTopics.every((topic) => filterKeys.every((key) => !settings[topic].errors[key]));
   const active = status === "connecting" || status === "collecting";
   const expected = expectedSensors(robot.model);
   const thingId = robot.thingsId?.trim();
@@ -48,6 +57,7 @@ export default function RobotDiagnosticsModal({ robot, onClose }: { robot: Robot
 
   function start() {
     if (cleanup.current || !validPeriod || !validFilters) return;
+    const filters: LaserFilters = { sensors_laser: settings.sensors_laser.filter, sensors_line_laser: settings.sensors_line_laser.filter };
     setResult({ window: emptyWindow(), ids: emptyIds() });
     setError("");
     const host = robot.address.trim();
@@ -147,16 +157,13 @@ export default function RobotDiagnosticsModal({ robot, onClose }: { robot: Robot
             <p style={{ marginBlock: "0.5rem 1rem", overflowWrap: "anywhere" }}>
               Latest sensor data timestamp: {result.window.latestTimestamp === null ? "—" : result.window.latestTimestamp.toFixed(3)}
             </p>
+            <p style={{ marginBottom: "0.75rem" }}>Leave both intensity limits blank to disable intensity filtering for that sensor type.</p>
             {laserTopics.map((topic) => (
               <fieldset key={topic} style={{ border: 0, padding: 0, minWidth: 0, margin: "0 0 1rem" }}>
                 <legend style={{ marginBottom: "0.5rem" }}>{SENSOR_TOPICS[topic].label} filters</legend>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 11rem), 1fr))", gap: "0.75rem" }}>
                   {filterKeys.map((key) => {
-                    const filter = filters[topic];
-                    const error = !Number.isFinite(filter[key]) ? "Enter a finite number."
-                      : key === "minRange" && filter.minRange < 0 ? "Enter a non-negative range."
-                      : key === "maxIntensity" && filter.minIntensity > filter.maxIntensity ? "Maximum must be at least the minimum."
-                      : undefined;
+                    const error = settings[topic].errors[key];
                     return <TextInput key={key} id={`diagnostics-${topic}-${key}`} labelText={filterFields[key]}
                       type="number" step="any" min={key === "minRange" ? 0 : undefined} size="sm" disabled={active}
                       value={filterInputs[topic][key]} invalid={!!error} invalidText={error}

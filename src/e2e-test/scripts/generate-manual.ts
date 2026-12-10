@@ -267,7 +267,7 @@ async function run(browser: Browser) {
   const diagnostics = p.getByRole("dialog", { name: /^Diagnostics/ });
   await diagnostics.waitFor();
   await capture(p, shot("Robot Diagnostics",
-    "Click Diagnostics beside the power controls. The title shows the robot name (Alias), IP address or hostname, and ThingId when available. Set the period and the separate LiDAR and Line LiDAR filters, then click Start. Min/Max Range reflects the filtered samples; Samples Received counts samples before filtering. The most recently received sensor timestamp is shown to three decimal places. Click Stop to retain the displayed results; click Start again to clear them. The browser needs access to the robot's WebSocket on port 10081."));
+    "Click Diagnostics beside the power controls. The title shows the robot name (Alias), IP address or hostname, and ThingId when available. The default minimum range is 0.1 m for LiDAR and 0.025 m for Line LiDAR. Leave both intensity limits blank to disable intensity filtering, or enter both to exclude points within the interval. Click Start to collect samples. Min/Max Range reflects the filtered samples; Samples Received counts samples before filtering. The most recently received sensor timestamp is shown to three decimal places. Click Stop to retain the displayed results; click Start again to clear them. The browser needs access to the robot's WebSocket on port 10081."));
   await diagnostics.getByRole("button", { name: "Close" }).click();
 
   // =========================================================================

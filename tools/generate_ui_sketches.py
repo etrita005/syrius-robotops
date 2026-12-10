@@ -457,10 +457,10 @@ def page_robot_diagnostics_modal():
     for i, group in enumerate(("LiDAR filters", "Line LiDAR filters")):
         y = 306 + i * 88
         draw.text((184, y), group, fill="#161616", font=FONT_MD)
-        for x, label, value in zip((184, 464, 744), ("Min Range (m)", "Excluded Intensity Min", "Excluded Intensity Max"), ("0.000001", "-1", "2.0")):
+        for x, label, value in zip((184, 464, 744), ("Min Range (m)", "Excluded Intensity Min", "Excluded Intensity Max"), (("0.1", "0.025")[i], "", "")):
             draw.text((x, y + 22), label, fill="#525252", font=FONT_SM)
             draw_input(draw, (x, y + 40, x + 256, y + 69), value)
-    draw.text((184, 482), "Samples Received counts incoming samples before filtering.", fill="#525252", font=FONT_SM)
+    draw.text((184, 482), "Leave both intensity limits blank to disable intensity filtering.", fill="#525252", font=FONT_SM)
     for i, row in enumerate([
         ("Sensor", "Min Range (m)", "Max Range (m)", "Samples Received"),
         ("LiDAR (expected 2)", "", "", ""),
