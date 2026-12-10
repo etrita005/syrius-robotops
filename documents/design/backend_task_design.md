@@ -1721,3 +1721,48 @@ Same as `SshFileDownloadTask` (`localFilePath` points to the alias-based file na
 - The compress command is wrapped in `sh -c '...'` and separated with `;` because `SshCommandTask` splits sudo commands on `&&`
 - `commandTimeout` of the compress node is raised to 60s to tolerate large calibration directories
 - Mock counterpart: `MockBackupCalibrationResultTask` reuses `MockSshFileDownloadTask` execution and the same `buildParams` overrides
+
+---
+
+## 52. SetThresholdsTask
+
+### Overview
+
+Sets the four charging thresholds on a robot through the Syrius bootstrapper D-Bus charging service, then waits 5 seconds and reads the values back through `GetThresholds` to verify they were persisted. Runs over SSH without sudo. Backs the `set-thresholds` task type.
+
+### Input Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `threshold1` | `number \| numeric string` | (required) | Request-charging threshold; integer 0~100 |
+| `threshold2` | `number \| numeric string` | (required) | Battery-too-low threshold; integer 0~100 |
+| `threshold3` | `number \| numeric string` | (required) | Charging-sufficient threshold; integer 0~100 |
+| `threshold4` | `number \| numeric string` | (required) | Fully-charged threshold; integer 0~100 |
+
+Inherits all from `SshCommandTask`. `buildParams` forces `sudo = false`, `retryCount = 1`, and `commandTimeout` defaults to `20000` (explicit values are honored).
+
+Ordering must be strictly increasing: `threshold2 < threshold1 < threshold3 < threshold4` (no two thresholds may be equal).
+
+### Output Parameters
+
+Same as `SshCommandTask`, plus:
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `thresholds` | `{ threshold1, threshold2, threshold3, threshold4 }` | Values read back from `GetThresholds` |
+| `verified` | `true` | Set only after the read-back matches the requested values |
+
+### Notes
+
+- Command (one SSH command, chained with `&&`):
+  `dbus-send --system --print-reply --dest=com.syriusrobotics.bootstrapper /com/syriusrobotics/bootstrapper com.syriusrobotics.bootstrapper.chargingservice.SetThresholds int32:<t1> int32:<t2> int32:<t3> int32:<t4> && sleep 5 && dbus-send --system --print-reply --dest=com.syriusrobotics.bootstrapper /com/syriusrobotics/bootstrapper com.syriusrobotics.bootstrapper.chargingservice.GetThresholds`
+- `sudo = false`, `retryCount = 1`, `commandTimeout` defaults to `20000` ms (covers the 5 s sleep plus two D-Bus round trips).
+- Validation: every threshold must be an integer in 0~100 and the four values must be strictly increasing, satisfying `threshold2 < threshold1 < threshold3 < threshold4` (no two thresholds may be equal). Validation runs in `getSshCommand`/`onExec` before any SSH connection is opened, so invalid parameters fail fast without touching the robot.
+- Read-back semantics: `onExec` runs the base `SshCommandTask` execution, then inspects stdout:
+  - `boolean false` → throws "SetThresholds was rejected by the charging service."
+  - missing `boolean true` → throws an acknowledgement-missing error
+  - fewer than four `int32` values → throws a parse error
+  - read-back values differing from the requested ones → throws a verification error naming the mismatched keys
+  On success it returns `{ ...baseResult, thresholds: <readBack>, verified: true }`. Any throw marks the flow `FAILED`.
+- Batch DAG: the `set-thresholds` task type fans out one flow per selected robot. Its single `setThresholds` node maps `robotIp`, `robotPort`, `threshold1`~`threshold4` from flow input and exposes `thresholds_set` as the expected result.
+- Mock variant (`MockSetThresholdsTask`) validates the parameters, logs them, sleeps ~1 s, and returns success with the requested `thresholds` and `verified: true` so flows and E2E can run without a robot.

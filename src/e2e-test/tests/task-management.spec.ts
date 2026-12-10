@@ -123,8 +123,8 @@ test.describe("Task Management", () => {
     const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
 
-    // All 21 multi-robot task types should show "Multiple robots" (after Backup Calibration Result was added)
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+    // All 22 multi-robot task types should show "Multiple robots" (after Set Charging Thresholds was added)
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
 
     // Verify the single-robot task type is present
     await expect(modal.getByText("Robot selection: Single robot")).toBeVisible();
@@ -263,8 +263,8 @@ test.describe("Task Management", () => {
     const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
 
-    // All 21 multi-robot task types should show "Multiple robots" (after Backup Calibration Result was added)
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+    // All 22 multi-robot task types should show "Multiple robots" (after Set Charging Thresholds was added)
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
   });
 
   test("TC-E2E-TASK-013: Update IoT Gateway Config leads to multi-robot step 2", async ({
@@ -627,7 +627,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install App")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
   });
 
   test("TC-E2E-TASK-020: Install App leads to multi-robot step 2 then params step", async ({
@@ -692,7 +692,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Upgrade Alpha1.9 Movebase")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
   });
 
   test("TC-E2E-A19MB-002: Upgrade Alpha1.9 Movebase shows multi-robot selection", async ({
@@ -746,7 +746,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install Dragonball3 firmware")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
   });
 
   test("TC-E2E-DB3-003: Install Dragonball3 firmware leads to multi-robot step 2", async ({
@@ -838,7 +838,7 @@ test.describe("Install Deb Package", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install Deb Package", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
   });
 
   test("TC-E2E-DEB-003: Install Deb Package leads to robot selection and params step", async ({
@@ -933,7 +933,7 @@ test.describe("Update Algorithm Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Update Algorithm Config", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
   });
 
   test("TC-E2E-UAC-002: Update Algorithm Config selection leads to multi-robot step 2", async ({
@@ -1038,7 +1038,7 @@ test.describe("Blackbox Log Collection", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Collect BlackBox Logs")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
   });
 
   test("TC-E2E-BBL-002: full wizard flow completes and result details show the S3 link", async ({
@@ -1317,7 +1317,7 @@ test.describe("Robot Power Tasks", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Shutdown Robots", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
 
     await modal.getByText("Shutdown Robots", { exact: true }).click();
     await appPage.waitForTimeout(300);
@@ -1386,6 +1386,137 @@ test.describe("Robot Power Tasks", () => {
   });
 });
 
+test.describe("Set Charging Thresholds Tasks", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let solutionId: string;
+
+  test.beforeAll(async ({ apiURL }) => {
+    const meta = await createSolutionViaAPI(
+      apiURL,
+      "Threshold Task Solution",
+      "E2E set charging thresholds test"
+    );
+    solutionId = meta.id;
+    await addRobotViaAPI(apiURL, solutionId, "192.168.1.10");
+    await addRobotViaAPI(apiURL, solutionId, "192.168.1.11");
+  });
+
+  test.afterAll(async ({ apiURL }) => {
+    await deleteSolutionViaAPI(apiURL, solutionId).catch(() => {});
+  });
+
+  test("TC-E2E-STH-001: Set Charging Thresholds validates the four thresholds", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "Threshold Task Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await expect(modal.getByText("Set Charging Thresholds", { exact: true })).toBeVisible();
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+
+    await modal.getByText("Set Charging Thresholds", { exact: true }).click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByLabel("Select all robots").check();
+    await expect(modal.getByText("2 robots selected")).toBeVisible();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    const threshold1 = modal.locator("#param-threshold1");
+    const threshold2 = modal.locator("#param-threshold2");
+    const threshold3 = modal.locator("#param-threshold3");
+    const threshold4 = modal.locator("#param-threshold4");
+
+    await expect(threshold1).toBeVisible();
+    await expect(threshold2).toBeVisible();
+    await expect(threshold3).toBeVisible();
+    await expect(threshold4).toBeVisible();
+
+    // Invalid order: T2 must be strictly less than T1.
+    await threshold1.fill("24");
+    await threshold2.fill("30");
+    await threshold3.fill("80");
+    await threshold4.fill("98");
+    await expect(modal.getByTestId("threshold-validation-error")).toContainText(
+      "T2 < T1 < T3 < T4"
+    );
+    await expect(modal.getByRole("button", { name: "Next" })).toBeDisabled();
+
+    // Equal thresholds are rejected: the four values must be strictly increasing.
+    await threshold2.fill("24");
+    await expect(modal.getByTestId("threshold-validation-error")).toContainText(
+      "no equal values"
+    );
+    await expect(modal.getByRole("button", { name: "Next" })).toBeDisabled();
+
+    // Out-of-range value.
+    await threshold2.fill("15");
+    await threshold4.fill("101");
+    await expect(modal.getByTestId("threshold-validation-error")).toContainText(
+      "between 0 and 100"
+    );
+    await expect(modal.getByRole("button", { name: "Next" })).toBeDisabled();
+
+    // Valid values enable the next step.
+    await threshold4.fill("98");
+    await expect(modal.getByTestId("threshold-validation-error")).toHaveCount(0);
+    await expect(modal.getByRole("button", { name: "Next" })).toBeEnabled();
+  });
+
+  test("TC-E2E-STH-002: Set Charging Thresholds creates one flow per selected robot", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "Threshold Task Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage
+      .getByRole("button", { name: /^Create (Task|your first task)$/ })
+      .first()
+      .click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await modal.getByText("Set Charging Thresholds", { exact: true }).click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByLabel("Select all robots").check();
+    await expect(modal.getByText("2 robots selected")).toBeVisible();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.locator("#param-threshold1").fill("24");
+    await modal.locator("#param-threshold2").fill("15");
+    await modal.locator("#param-threshold3").fill("80");
+    await modal.locator("#param-threshold4").fill("98");
+    await expect(modal.getByRole("button", { name: "Next" })).toBeEnabled();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByRole("button", { name: "Create" }).click();
+    await appPage.waitForTimeout(1000);
+
+    await expect(
+      appPage.locator("tr").filter({ hasText: "Set Charging Thresholds" })
+    ).toHaveCount(2, { timeout: 15000 });
+    await expect(appPage.getByText("Success", { exact: true }).first()).toBeVisible({
+      timeout: 30000,
+    });
+  });
+});
+
 test.describe("Backup Calibration Result", () => {
   test.describe.configure({ mode: "serial" });
 
@@ -1419,7 +1550,7 @@ test.describe("Backup Calibration Result", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Backup Calibration Result")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(21);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
 
     // Close modal to avoid stale state in next test
     await appPage.keyboard.press("Escape");

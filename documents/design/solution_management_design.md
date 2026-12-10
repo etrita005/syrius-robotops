@@ -1089,6 +1089,59 @@ v1/solutions/{solutionId}/{feature-namespace}/{resourceId}
 - `powerAction` 以字面量（`{ value: ... }`）形式写入 DAG 参数，而非引用 input 变量，因此创建任务的 Step 3 参数步骤为空（直接进入确认步骤）。
 - 每台选中的机器人创建一条独立 flow，任务记录可在 Tasks 子界面查看状态与结果。
 
+### 9.13 Set Charging Thresholds
+
+批量设置机器人充电阈值。与 `Shutdown Robots` / `Reboot Robots` 一样通过 Tasks 子界面的 Create Task 流程创建，但需要用户在 Step 3 填写四个阈值参数。
+
+**入口与步骤**
+
+- Task Registry 中新增任务类型：`type: "set-thresholds"`，`name: "Set Charging Thresholds"`，`robotSelection.mode = "multiple"`，`manualDeviceIdInput` 未启用，`expectedResults: ["thresholds_set"]`。
+- Create Task 流程沿用通用的四步模态框（Type → Robots → Params → Confirm）：
+  - **Step 1**：选择 "Set Charging Thresholds"。
+  - **Step 2**：复选一台或多台机器人（可 Select All）。
+  - **Step 3**：动态渲染四个 `number` 参数输入框（`#param-threshold1` ~ `#param-threshold4`），并附简短说明。
+  - **Step 4**：确认摘要后点击 "Create"。
+
+**参数表**
+
+| 参数 | 类型 | 必填 | 取值 | 说明 |
+|------|------|------|------|------|
+| `threshold1` | `number` | 是 | 0~100 整数 | Threshold 1 — Request Charging（请求充电） |
+| `threshold2` | `number` | 是 | 0~100 整数 | Threshold 2 — Battery Too Low（电量过低） |
+| `threshold3` | `number` | 是 | 0~100 整数 | Threshold 3 — Charging Sufficient（充电充分） |
+| `threshold4` | `number` | 是 | 0~100 整数 | Threshold 4 — Fully Charged（充满） |
+
+**校验规则**
+
+- 顺序约束（严格递增，任意两个阈值不得相等）：`threshold2 < threshold1 < threshold3 < threshold4`。
+- 前端在 Params 步骤实时校验：参数缺失时提示 `Threshold N is required.`，非整数时提示 `Threshold N must be an integer.`，超范围时提示 `Threshold N must be between 0 and 100.`，顺序错误或存在相等值时提示 `Thresholds must satisfy T2 < T1 < T3 < T4 (no equal values).`。
+- 错误文案通过 `data-testid="threshold-validation-error"` 呈现，并禁用 "Next"；全部合法后错误消失、"Next" 可用。
+- 后端 `SetThresholdsTask` 在建立 SSH 连接前重复执行相同的整数/范围/顺序校验（详见 `backend_task_design.md` 第 52 节）。
+
+**批量 fan-out（每机器人一条 flow）**
+
+- 点击 "Create" 后，前端对每台选中的机器人各调用一次 `POST /api/flows`，`input` 中包含 `solutionId`、`robotIds:[robotId]`、`robotIp`、`robotPort`、`deviceId:""` 以及四个阈值参数（以字符串形式提交，后端解析为整数）。
+- 因此选择 N 台机器人会生成 N 条独立 flow/任务记录，而不是一条 flow 承载多台机器人。
+- DAG 为单节点 `setThresholds`，`resolver.name = "SetThresholdsTask"`，`results.done = "thresholds_set"`。
+
+**请求路径**
+
+- 复用现有 `POST /api/flows`，不新增 REST 接口；任务查询、暂停/继续/停止/删除等均复用现有 Tasks 接口。
+
+**失败与回读语义**
+
+- 执行的 SSH 命令是一条由 `&&` 串联的完整命令：
+  `dbus-send --system --print-reply --dest=com.syriusrobotics.bootstrapper /com/syriusrobotics/bootstrapper com.syriusrobotics.bootstrapper.chargingservice.SetThresholds int32:<t1> int32:<t2> int32:<t3> int32:<t4> && sleep 5 && dbus-send --system --print-reply --dest=com.syriusrobotics.bootstrapper /com/syriusrobotics/bootstrapper com.syriusrobotics.bootstrapper.chargingservice.GetThresholds`
+- 命令执行成功后，从输出中校验 `SetThresholds` 返回 `boolean true`，并解析 `GetThresholds` 回读的四个 `int32`；四值必须与期望值完全一致。
+- 出现以下任一情况即视为失败，`SetThresholdsTask` 抛错、对应 flow 进入 `FAILED`：`SetThresholds` 返回 `boolean false`、缺少 `boolean true` 确认、回读值不一致、回读输出无法解析出四个 `int32`。
+- 成功时在 `SshCommandTask` 结果基础上追加 `thresholds`（回读的四个值）与 `verified: true`。
+
+**与后端 resolver 的契约**
+
+- Resolver 名称为 `SetThresholdsTask`，继承 `SshCommandTask`；`sudo` 强制为 `false`，`retryCount = 1`，`commandTimeout` 默认 `20000` ms（需容纳 `sleep 5` 与两次 D-Bus 往返）。
+- DAG 参数映射：`robotIp`、`robotPort`、`threshold1`~`threshold4` 直接引用 input 变量；`provides: ["thresholds_set"]`。
+- Mock 变体 `MockSetThresholdsTask` 校验参数、记录日志、`sleep 1s`，直接返回成功并带 `verified: true`，供无机器人环境下的 E2E 与 flow 测试使用。
+
 ---
 
 ## 10. 非功能需求与性能设计

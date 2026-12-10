@@ -66,6 +66,15 @@ import { FixBrokenPackagesTask } from "./tasks/real/fixBrokenPackagesTask.js";
 import { MockFixBrokenPackagesTask } from "./tasks/mock/mockFixBrokenPackagesTask.js";
 import { RobotPowerTask } from "./tasks/real/robotPowerTask.js";
 import { MockRobotPowerTask } from "./tasks/mock/mockRobotPowerTask.js";
+import {
+  SetThresholdsTask,
+  parseThresholds,
+  parseThresholdsOutput,
+  verifyThresholds,
+  THRESHOLD_VERIFY_DELAY_SECONDS,
+  THRESHOLD_COMMAND_TIMEOUT_MS,
+} from "./tasks/real/setThresholdsTask.js";
+import { MockSetThresholdsTask } from "./tasks/mock/mockSetThresholdsTask.js";
 import { RobotPowerService } from "./services/robotPowerService.js";
 
 class InMemoryObjectStore {
@@ -6960,6 +6969,151 @@ describe("Robot Power Control - RobotPowerTask", () => {
     assert.equal(result.done, true);
     assert.equal(result.success, true);
     assert.equal(result.exitCode, 0);
+  });
+});
+
+describe("Set Thresholds - SetThresholdsTask", () => {
+  const DBUS_PREFIX =
+    "dbus-send --system --print-reply --dest=com.syriusrobotics.bootstrapper /com/syriusrobotics/bootstrapper";
+  const SET_METHOD = "com.syriusrobotics.bootstrapper.chargingservice.SetThresholds";
+  const GET_METHOD = "com.syriusrobotics.bootstrapper.chargingservice.GetThresholds";
+
+  class TestableSetThresholdsTask extends SetThresholdsTask {
+    public testGetSshCommand(params: ValueMap): string {
+      return this.getSshCommand(params);
+    }
+    public testBuildParams(params: ValueMap) {
+      return this.buildParams(params);
+    }
+  }
+
+  const validParams: ValueMap = {
+    robotIp: "192.168.1.10",
+    robotPort: 22,
+    threshold1: "24",
+    threshold2: "15",
+    threshold3: "80",
+    threshold4: "98",
+  };
+
+  it("TC-STH-001: command calls SetThresholds, sleeps, then GetThresholds", () => {
+    const task = new TestableSetThresholdsTask();
+    const cmd = task.testGetSshCommand(validParams);
+
+    assert.equal(
+      cmd,
+      `${DBUS_PREFIX} ${SET_METHOD} int32:24 int32:15 int32:80 int32:98 && sleep ${THRESHOLD_VERIFY_DELAY_SECONDS} && ${DBUS_PREFIX} ${GET_METHOD}`
+    );
+  });
+
+  it("TC-STH-002: buildParams disables sudo, retries once, and extends the timeout", () => {
+    const task = new TestableSetThresholdsTask();
+    const params = task.testBuildParams(validParams);
+
+    assert.equal(params.sudo, false);
+    assert.equal(params.retryCount, 1);
+    assert.equal(params.commandTimeout, THRESHOLD_COMMAND_TIMEOUT_MS);
+    assert.ok(!params.sshCommand.includes("sudo -S"));
+
+    const custom = task.testBuildParams({ ...validParams, commandTimeout: 30000 });
+    assert.equal(custom.commandTimeout, 30000);
+  });
+
+  it("TC-STH-003: invalid thresholds are rejected before connecting", () => {
+    const task = new TestableSetThresholdsTask();
+
+    assert.throws(() => task.testGetSshCommand({ ...validParams, threshold1: undefined }), /threshold1/);
+    assert.throws(() => task.testGetSshCommand({ ...validParams, threshold1: "24.5" }), /integer/);
+    assert.throws(() => task.testGetSshCommand({ ...validParams, threshold4: "101" }), /between 0 and 100/);
+    assert.throws(() => task.testGetSshCommand({ ...validParams, threshold2: "30" }), /threshold2 < threshold1/);
+    // Equal thresholds are rejected: the four values must be strictly increasing.
+    assert.throws(() => task.testGetSshCommand({ ...validParams, threshold2: "24" }), /threshold2 < threshold1/);
+    assert.throws(() => task.testGetSshCommand({ ...validParams, threshold3: "98" }), /threshold3 < threshold4/);
+  });
+
+  it("TC-STH-004: GetThresholds output is parsed and verified against the requested values", () => {
+    const stdout = [
+      "method return time=1 sender=:1.1",
+      "   boolean true",
+      "method return time=2 sender=:1.1",
+      "   array [",
+      "      int32 24",
+      "      int32 15",
+      "      int32 80",
+      "      int32 98",
+      "   ]",
+    ].join("\n");
+
+    const parsed = parseThresholdsOutput(stdout);
+    assert.deepEqual(parsed, { threshold1: 24, threshold2: 15, threshold3: 80, threshold4: 98 });
+    verifyThresholds(parseThresholds(validParams), parsed);
+
+    assert.throws(
+      () => verifyThresholds(parseThresholds(validParams), { ...parsed, threshold4: 99 }),
+      /verification failed for threshold4/
+    );
+    assert.throws(() => parseThresholdsOutput("array [ int32 1 ]"), /expected 4 int32 values/);
+  });
+
+  it("TC-STH-005: MockSetThresholdsTask returns the requested thresholds", async () => {
+    const task = new MockSetThresholdsTask();
+    const result = await task.exec(validParams, { flowId: "test-thresholds" });
+
+    assert.equal(result.done, true);
+    assert.equal(result.success, true);
+    assert.equal(result.verified, true);
+    assert.deepEqual(result.thresholds, { threshold1: 24, threshold2: 15, threshold3: 80, threshold4: 98 });
+  });
+});
+
+describe("Set Thresholds - Flow Integration", () => {
+  it("TC-STH-006: set-thresholds DAG completes through the flow engine", async () => {
+    const registry = new ResolverRegistry();
+    registry.register("SetThresholdsTask", MockSetThresholdsTask as unknown as TaskResolverClass);
+
+    const objStore = new InMemoryObjectStore() as unknown as import("./services/objectStore.js").ObjectStore;
+    const sse = new SpySseManager() as unknown as SseManager;
+    const testEngine = new TaskFlowEngine(objStore, sse, registry);
+
+    const thresholdDag: FlowSpec = {
+      tasks: {
+        setThresholds: {
+          requires: ["robotIp", "robotPort", "threshold1", "threshold2", "threshold3", "threshold4"],
+          provides: ["thresholds_set"],
+          resolver: {
+            name: "SetThresholdsTask",
+            params: {
+              robotIp: "robotIp",
+              robotPort: "robotPort",
+              threshold1: "threshold1",
+              threshold2: "threshold2",
+              threshold3: "threshold3",
+              threshold4: "threshold4",
+            },
+            results: { done: "thresholds_set" },
+          },
+        },
+      },
+    };
+
+    try {
+      const summary = await testEngine.createFlow("internal", thresholdDag, {
+        robotIp: "192.168.1.10",
+        robotPort: 22,
+        threshold1: "24",
+        threshold2: "15",
+        threshold3: "80",
+        threshold4: "98",
+      });
+      await waitForFlowComplete(testEngine, summary.id, 15000);
+
+      const flow = testEngine.getFlow(summary.id);
+      assert.ok(flow);
+      assert.equal(flow.state, "COMPLETED");
+      assert.equal(flow.taskStates["setThresholds"], "COMPLETED");
+    } finally {
+      testEngine.destroy();
+    }
   });
 });
 

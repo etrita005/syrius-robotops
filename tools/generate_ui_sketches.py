@@ -955,6 +955,52 @@ def page_deploy_applet_engine_config_step3():
     print(f"Saved {os.path.relpath(path, BASE_DIR)}")
 
 # ---------------------------------------------------------------------------
+# Tasks: 08 — Set Charging Thresholds Step 3 (Params)
+# ---------------------------------------------------------------------------
+def page_set_thresholds_step3_params():
+    W, H = 1200, 800
+    img = Image.new("RGB", (W, H), "#f4f4f4")
+    draw = ImageDraw.Draw(img)
+    page_tasks_list()
+    draw.rectangle([0, 0, W, H], fill="#00000080")
+    mx, my, mw, mh = 300, 120, 600, 560
+    draw.rectangle([mx, my, mx + mw, my + mh], fill="white", outline="#c6c6c6", width=1)
+    draw.text((mx + 24, my + 20), "Create Task", fill="#161616", font=FONT_LG)
+    draw_step_indicator(draw, mx, my + 60, ["Type", "Robots", "Params", "Confirm"], 3)
+
+    draw.text((mx + 24, my + 110), "Step 3: Configure Parameters", fill="#161616", font=FONT_MD)
+    draw.text((mx + 24, my + 132), "Task: Set Charging Thresholds", fill="#525252", font=FONT_SM)
+    draw.text((mx + 24, my + 148), "All four thresholds are required, 0-100, strictly increasing: T2 < T1 < T3 < T4.", fill="#8d8d8d", font=FONT_SM)
+
+    rows = [
+        ("Threshold 1 — Request Charging (%)", "Ask the cloud to charge; start after 30s without reply."),
+        ("Threshold 2 — Battery Too Low (%)", "Finish the current order, then charge immediately."),
+        ("Threshold 3 — Charging Sufficient (%)", "Request to stop charging and resume work."),
+        ("Threshold 4 — Fully Charged (%)", "Stop charging."),
+    ]
+    px1, px2 = mx + 24, mx + mw - 24
+    py1 = my + 182
+    row_h = 62
+    py2 = py1 + row_h * len(rows)
+    draw.rectangle([px1, py1, px2, py2], fill="white", outline="#e0e0e0", width=1)
+    for i, (label, desc) in enumerate(rows):
+        ry = py1 + i * row_h
+        draw.text((px1 + 20, ry + 10), label, fill="#161616", font=FONT_SM)
+        draw.text((px1 + 20, ry + 30), desc, fill="#8d8d8d", font=FONT_SM)
+        draw_input(draw, (px2 - 150, ry + 14, px2 - 20, ry + 46), placeholder="0-100")
+
+    # Validation error example + disabled Next
+    draw.text((px1, py2 + 18), "Thresholds must satisfy T2 < T1 < T3 < T4 (no equal values).", fill="#da1e28", font=FONT_SM)
+    draw.text((px1, py2 + 38), "Fix the values above to continue.", fill="#da1e28", font=FONT_SM)
+
+    draw_button(draw, (mx + mw - 320, my + mh - 60, mx + mw - 220, my + mh - 28), "Back")
+    draw_button(draw, (mx + mw - 110, my + mh - 60, mx + mw - 24, my + mh - 28), "Next", bg="#e0e0e0", fg="#8d8d8d")
+
+    path = os.path.join(TASKS_DIR, "08_set_thresholds_step3_params.png")
+    img.save(path)
+    print(f"Saved {os.path.relpath(path, BASE_DIR)}")
+
+# ---------------------------------------------------------------------------
 # Tasks: 06 — Delete Task Confirm Modal
 # ---------------------------------------------------------------------------
 def page_delete_task_confirm():
@@ -2421,6 +2467,7 @@ if __name__ == "__main__":
     page_create_task_step4()
     page_delete_task_confirm()
     page_deploy_applet_engine_config_step3()
+    page_set_thresholds_step3_params()
 
     # Download Alpha2 Map (sub-module, special task)
     page_download_alpha2_map_step1()

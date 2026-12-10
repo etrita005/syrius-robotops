@@ -547,6 +547,18 @@ TaskFlowEngine 持久化的 `user` 类型任务（Flow）数据 Schema：
 - 预期结果变量分别为 `shutdown_done` / `reboot_done`。
 - 任务执行记录保留在 Tasks 子界面，可由用户查看状态与结果。
 
+**FR-SOL-021b**：系统应提供面向多台机器人的批量充电阈值设置任务类型（"Set Charging Thresholds"）。
+
+- 该任务类型通过 Tasks 子界面的 Create Task 流程创建，`type = "set-thresholds"`，`robotSelection.mode = "multiple"`，不提供手动 device id 输入（`manualDeviceIdInput` 未启用）。
+- 参数为 `threshold1`、`threshold2`、`threshold3`、`threshold4` 四个必填数字参数，取值必须为 0~100 的整数，且必须满足严格递增 `threshold2 < threshold1 < threshold3 < threshold4`（任意两个阈值不得相等；对应"请求充电 / 电量过低 / 充电充分 / 充满"四个充电状态阈值）。
+- 前端在 Params 步骤实时校验：任一参数缺失、非整数、超出 0~100 或顺序不满足时，展示错误提示（`data-testid="threshold-validation-error"`）并禁用 "Next"。
+- 为每台选中的机器人各创建一条独立 flow（沿用现有批量机制，不是单条 flow 承载多台机器人），每条 flow 的 DAG 调用后端 `SetThresholdsTask`。
+- 实际执行通过一条 SSH 命令（`&&` 串联）：先调用 bootstrapper D-Bus 方法 `com.syriusrobotics.bootstrapper.chargingservice.SetThresholds` 写入四个 `int32` 阈值，随后 `sleep 5`，再调用 `GetThresholds` 回读。
+- 设置结果必须回读校验：只有 `SetThresholds` 返回 `boolean true`、且回读的四个 `int32` 与期望值完全一致，才视为成功；返回 `false`、缺少确认、回读不一致或解析失败均视为任务失败（flow 进入 `FAILED`）。
+- 后端在建立 SSH 连接前会再次执行与前端一致的 0~100 整数与顺序校验，非法参数直接抛错。
+- 成功结果在 `SshCommandTask` 结果基础上追加 `thresholds`（回读的四个值）与 `verified: true`；DAG 预期结果变量为 `thresholds_set`。
+- 任务执行记录保留在 Tasks 子界面，可由用户查看状态与结果。
+
 **FR-SOL-022**：系统应支持编辑机器人别名和地址。
 
 - 用户在列表中可直接编辑 `alias` 字段（内联编辑或弹窗编辑）。
@@ -866,6 +878,8 @@ graph LR
   - `select`：下拉选择框（选项来自 `params[key].options`）。
   - 未来新增任务类型或参数类型时，Step 3 应通过解析 Task Registry 自动渲染，无需修改前端组件代码。
 - Step 4 — 确认并创建：展示摘要（任务类型、目标机器人、手动输入的 Device IDs、参数），提供 "Create" 和 "Back" 按钮。
+
+**UI-TASK-005a**：选择 "Set Charging Thresholds" 任务类型时，Step 3（配置参数）渲染 4 个数字输入框（`Threshold 1` ~ `Threshold 4`，分别对应 Request Charging / Battery Too Low / Charging Sufficient / Fully Charged，并附简短说明）。四个参数均为必填，取值 0~100 的整数，且需严格递增满足 `T2 < T1 < T3 < T4`（任意两个阈值不得相等）。校验实时进行：任一条件不满足时，在表单下方展示错误提示（`data-testid="threshold-validation-error"`，顺序/相等错误文案为 "Thresholds must satisfy T2 < T1 < T3 < T4 (no equal values)."），并将 "Next" 按钮置为禁用态；全部合法后错误消失、Next 可用。
 
 **UI-TASK-006**：Artifact 选择器以内嵌列表或弹窗形式展示，列包括：文件名、类型、大小、创建时间，支持搜索和单选。
 
