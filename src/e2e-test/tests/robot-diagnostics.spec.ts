@@ -134,7 +134,7 @@ test.describe("Robot diagnostics with Mock WebSocket", () => {
     first.send("{");
     first.send(JSON.stringify({ op: "advertise", topic: sonar }));
     send(first, laser, 0, time, [1, 2, null, "100", -1]);
-    send(first, laser, 0, time + 1, [0, 4, 0.15, 0.149, 95, 100], [3, 3, 0, 3, 2, 0]);
+    send(first, laser, 0, time + 1, [0, 4, 0.1, 0.099, 95, 100], [3, 3, 0, 3, 2, 0]);
     send(first, laser, 1, time + 0.1, [12]);
     send(first, lineLaser, 0, time + 2.25, [0.025, 0.024, 0.4, 0], [0, 3, 2, 3]);
     send(first, lineLaser, 1, time + 2.25, [0, 0.024], [3, -1]);
@@ -145,7 +145,7 @@ test.describe("Robot diagnostics with Mock WebSocket", () => {
     await appPage.clock.runFor(2499);
     await expect(row("LiDAR", 0)).toHaveText(["Instance 0", "—", "—", "0"]);
     await appPage.clock.runFor(1);
-    await expect(row("LiDAR", 0)).toHaveText(["Instance 0", "0.15", "100", "11"]);
+    await expect(row("LiDAR", 0)).toHaveText(["Instance 0", "0.1", "100", "11"]);
     await expect(row("LiDAR", 1)).toHaveText(["Instance 1", "12", "12", "1"]);
     await expect(row("Line LiDAR", 0)).toHaveText(["Instance 0", "0.025", "0.4", "4"]);
     await expect(row("Line LiDAR", 1)).toHaveText(["Instance 1", "—", "—", "2"]);
@@ -180,7 +180,7 @@ test.describe("Robot diagnostics with Mock WebSocket", () => {
     const group = (name: string) => dialog.getByRole("group", { name: `${name} filters`, exact: true });
     const filter = (groupName: string, field: string) => group(groupName).getByRole("spinbutton", { name: field, exact: true });
     for (const name of ["LiDAR", "Line LiDAR"]) {
-      await expect(filter(name, "Min Range (m)")).toHaveValue(name === "LiDAR" ? "0.15" : "0.025");
+      await expect(filter(name, "Min Range (m)")).toHaveValue(name === "LiDAR" ? "0.1" : "0.025");
       await expect(filter(name, "Excluded Intensity Min")).toHaveValue("");
       await expect(filter(name, "Excluded Intensity Max")).toHaveValue("");
     }

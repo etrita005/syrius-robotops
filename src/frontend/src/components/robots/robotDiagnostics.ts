@@ -10,7 +10,7 @@ export type LaserTopic = typeof laserTopics[number];
 type LaserFilter = { minRange: number; excludedIntensity?: { min: number; max: number } };
 export type LaserFilters = Record<LaserTopic, LaserFilter>;
 export const defaultLaserFilterInputs = {
-  sensors_laser: { minRange: "0.15", minIntensity: "", maxIntensity: "" },
+  sensors_laser: { minRange: "0.1", minIntensity: "", maxIntensity: "" },
   sensors_line_laser: { minRange: "0.025", minIntensity: "", maxIntensity: "" },
 };
 type SensorCounts = Record<Topic, number>;
