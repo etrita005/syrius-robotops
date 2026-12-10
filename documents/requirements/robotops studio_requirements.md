@@ -102,7 +102,7 @@ Robot Commissioning & Operations Studio
 
 #### 5.1.1 机器人连接与发现
 - 手动添加机器人
-- 从预配置列表导入机器人
+- 从预配置列表导入机器人（CSV 模板导入及列表导出详见 `documents/requirements/robot_csv_import_export_requirements.md`）
 - 主动发现局域网内机器人（可选能力，建议作为可配置功能）
 - 保存最近连接记录
 

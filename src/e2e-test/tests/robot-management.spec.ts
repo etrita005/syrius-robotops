@@ -12,6 +12,7 @@ test.describe("Robot Management", () => {
 
   let solutionId: string;
   let sortSolutionId: string;
+  let duplicateAliasSolutionId: string;
 
   test.beforeAll(async ({ apiURL }) => {
     const meta = await createSolutionViaAPI(apiURL, "Robot Test Solution", "E2E robot test");
@@ -22,11 +23,15 @@ test.describe("Robot Management", () => {
     for (const address of ["10.0.0.20", "10.0.0.10", "10.0.0.30"]) {
       await addRobotViaAPI(apiURL, sortMeta.id, address);
     }
+
+    const duplicateAliasMeta = await createSolutionViaAPI(apiURL, "Robot Duplicate Alias Solution", "E2E duplicate alias test");
+    duplicateAliasSolutionId = duplicateAliasMeta.id;
   });
 
   test.afterAll(async ({ apiURL }) => {
     await deleteSolutionViaAPI(apiURL, solutionId).catch(() => {});
     await deleteSolutionViaAPI(apiURL, sortSolutionId).catch(() => {});
+    await deleteSolutionViaAPI(apiURL, duplicateAliasSolutionId).catch(() => {});
   });
 
   test("TC-E2E-ROB-018: robot list automatically recovers after its first request fails", async ({ appPage }) => {
@@ -411,5 +416,51 @@ test.describe("Robot Management", () => {
 
     const detailDialog = appPage.getByRole("dialog", { name: /Robot Details/ });
     await expect(detailDialog).toBeVisible({ timeout: 5000 });
+  });
+
+  test("TC-E2E-ROB-019: Duplicate aliases keep robot identity independent", async ({ appPage, apiURL }) => {
+    const first = await addRobotViaAPI(apiURL, duplicateAliasSolutionId, "10.20.0.1:22", "Twin Robot");
+    const second = await addRobotViaAPI(apiURL, duplicateAliasSolutionId, "10.20.0.2:2222", "Twin Robot");
+    expect(first.id).not.toBe(second.id);
+
+    await openSolutionInWorkspace(appPage, "Robot Duplicate Alias Solution");
+    await clickSidebarTab(appPage, "Robots");
+    await appPage.getByLabel("List view").click();
+
+    const rows = appPage.locator("table tbody tr");
+    await expect(rows).toHaveCount(2);
+    const firstRow = rows.nth(0);
+    const secondRow = rows.nth(1);
+    await expect(firstRow).toContainText("Twin Robot");
+    await expect(firstRow).toContainText("10.20.0.1:22");
+    await expect(secondRow).toContainText("Twin Robot");
+    await expect(secondRow).toContainText("10.20.0.2:2222");
+
+    await firstRow.locator("input[type='checkbox']").click();
+    await expect(appPage.getByRole("button", { name: "Batch Delete (1)", exact: true })).toBeVisible();
+    await expect(firstRow.locator("input[type='checkbox']")).toBeChecked();
+    await expect(secondRow.locator("input[type='checkbox']")).not.toBeChecked();
+
+    await secondRow.getByRole("button", { name: "Details", exact: true }).click();
+    const detailDialog = appPage.getByRole("dialog", { name: "Robot Details — Twin Robot" });
+    await expect(detailDialog).toBeVisible();
+    await expect(detailDialog.locator("#rd-address")).toHaveValue("10.20.0.2:2222");
+    await detailDialog.getByRole("button", { name: "Close", exact: true }).last().click();
+    await expect(detailDialog).toBeHidden();
+
+    await secondRow.locator("td").nth(1).dblclick();
+    const aliasInput = appPage.locator(`#alias-edit-${second.id}`);
+    await expect(aliasInput).toBeVisible();
+    await aliasInput.fill("Twin Robot Renamed");
+    await aliasInput.press("Enter");
+    await expect(secondRow).toContainText("Twin Robot Renamed");
+    await expect(firstRow).toContainText("Twin Robot");
+
+    await appPage.getByRole("button", { name: "Batch Delete (1)", exact: true }).click();
+    const deleteDialog = appPage.getByRole("dialog", { name: "Delete 1 Robots" });
+    await deleteDialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("Twin Robot Renamed");
+    await expect(rows.first()).toContainText("10.20.0.2:2222");
   });
 });

@@ -319,6 +319,19 @@
 | Expected Result | SSE connection count remains exactly 1 |
 | Verification Point | `performance.getEntriesByType("resource")` `/api/sse` entry count stays 1 before and after adding the robot |
 
+## TC-ROB-019: Duplicate Aliases Keep Robot Identity Independent (E2E)
+
+| Item | Value |
+|------|-------|
+| Priority | High |
+| Precondition | A solution contains two robots whose aliases are both `Twin Robot`, but whose IDs and host+port addresses differ |
+| Input | Open list view; select the first robot; open the second robot's details; rename only the second robot; delete the selected first robot |
+| Expected Result | Both rows render correctly; details show the second address; renaming does not change the first alias; batch delete reports exactly one selected item and removes only the first robot |
+
+## TC-ROB-CSV: Robot CSV Template Import and List Export
+
+机器人 CSV 模板下载、逐行跳过导入、动态列导出、导出再导入及对应 E2E 的完整用例见 [Robot CSV Import/Export Test Cases](robot_csv_import_export_test_cases.md)。这些用例是本机器人管理测试集的扩展，不替代上述单台 CRUD 与共享 SSE 回归用例。
+
 ## Backend Service Unit Tests
 
 ### TC-SOL-SVC-001 ~ TC-SOL-SVC-023: SolutionService Core Tests

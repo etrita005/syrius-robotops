@@ -72,12 +72,13 @@ export async function deleteSolutionViaAPI(apiURL: string, id: string): Promise<
 export async function addRobotViaAPI(
   apiURL: string,
   solutionId: string,
-  address: string
+  address: string,
+  alias?: string
 ): Promise<{ id: string }> {
   const response = await fetch(`${apiURL}/api/solutions/${solutionId}/robots`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ address }),
+    body: JSON.stringify({ address, ...(alias === undefined ? {} : { alias }) }),
   });
   if (!response.ok) {
     throw new Error(`Failed to add robot: ${response.status} ${await response.text()}`);

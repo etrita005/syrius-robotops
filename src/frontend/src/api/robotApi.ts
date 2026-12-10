@@ -10,6 +10,7 @@ import {
 } from "../types/robot.js";
 
 const ROBOT_MEMSTORE_KEY_PREFIX = "robot:";
+const API_BASE = "/api";
 
 export function buildRobotMemStoreKey(solutionId: string, robotId: string): string {
   return `${ROBOT_MEMSTORE_KEY_PREFIX}${solutionId}/${robotId}`;
@@ -142,4 +143,80 @@ export function subscribeMemStoreKey(
   onData: (data: MemStoreSseEventData) => void
 ): () => void {
   return subscribeSharedMemStoreKey(key, onData);
+}
+
+export interface RobotCsvImportedRow {
+  row: number;
+  robot: StoredRobotData;
+}
+
+export interface RobotCsvSkippedRow {
+  row: number;
+  code: string;
+  message: string;
+}
+
+export interface RobotCsvImportResult {
+  ok: true;
+  totalRows: number;
+  importedCount: number;
+  skippedCount: number;
+  imported: RobotCsvImportedRow[];
+  skipped: RobotCsvSkippedRow[];
+}
+
+async function readCsvError(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { message?: unknown; error?: unknown };
+    if (typeof body.message === "string") return body.message;
+    if (typeof body.error === "string") return body.error;
+  } catch {
+    // Response body is not JSON.
+  }
+  return `HTTP ${response.status}`;
+}
+
+export async function fetchRobotCsvTemplate(
+  solutionId: string,
+  signal?: AbortSignal
+): Promise<Blob> {
+  const response = await fetch(`${API_BASE}/solutions/${solutionId}/robots/csv-template`, { signal });
+  if (!response.ok) throw new Error(await readCsvError(response));
+  return response.blob();
+}
+
+export async function exportRobotsCsv(
+  solutionId: string,
+  signal?: AbortSignal
+): Promise<Blob> {
+  const response = await fetch(`${API_BASE}/solutions/${solutionId}/robots/export`, { signal });
+  if (!response.ok) throw new Error(await readCsvError(response));
+  return response.blob();
+}
+
+export async function importRobotsCsv(
+  solutionId: string,
+  file: File,
+  signal?: AbortSignal
+): Promise<RobotCsvImportResult> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await fetch(`${API_BASE}/solutions/${solutionId}/robots/import`, {
+    method: "POST",
+    body: formData,
+    signal,
+  });
+  if (!response.ok) throw new Error(await readCsvError(response));
+  return (await response.json()) as RobotCsvImportResult;
+}
+
+export function downloadBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }

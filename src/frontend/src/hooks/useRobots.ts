@@ -4,9 +4,11 @@ import {
   createRobot,
   updateRobot,
   deleteRobot,
+  importRobotsCsv,
   subscribeMemStoreKey,
   buildRobotMemStoreKey,
   buildRobotSoftwareMemStoreKey,
+  type RobotCsvImportResult,
 } from "../api/robotApi.js";
 import {
   StoredRobotData,
@@ -146,6 +148,22 @@ export function useRobots(solutionId: string | null) {
     [solutionId, subscribeRobotSse]
   );
 
+  const importRobots = useCallback(
+    async (file: File): Promise<RobotCsvImportResult> => {
+      if (!solutionId) throw new Error("No active solution");
+      const result = await importRobotsCsv(solutionId, file);
+      const importedRobots = result.imported.map((item) => enrichRobot(item.robot));
+      if (importedRobots.length > 0) {
+        setRobots((prev) => [...prev, ...importedRobots]);
+        for (const robot of importedRobots) {
+          subscribeRobotSse(solutionId, robot);
+        }
+      }
+      return result;
+    },
+    [solutionId, subscribeRobotSse]
+  );
+
   const editRobot = useCallback(
     async (robotId: string, patch: Partial<Pick<StoredRobotData, "alias" | "address" | "port">>) => {
       if (!solutionId) throw new Error("No active solution");
@@ -195,6 +213,7 @@ export function useRobots(solutionId: string | null) {
     loading,
     error,
     addRobot,
+    importRobots,
     editRobot,
     removeRobot,
     removeRobotsBatch,
