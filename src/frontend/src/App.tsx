@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   Header,
   HeaderName,
@@ -24,6 +24,11 @@ import { useRecentSolutions } from "./hooks/useRecentSolutions.js";
 import RobotsView from "./components/robots/RobotsView.js";
 import TasksView from "./components/tasks/TasksView.js";
 import { SystemLogsView } from "./components/system-logs/SystemLogsView.js";
+import { activeSolutionManager } from "./state/activeSolutionManager.js";
+
+const RobotVisualizationPage = lazy(
+  () => import("./components/robots/robot-visualization/RobotVisualizationPage.js")
+);
 
 type TopView = "solutions" | "artifacts" | "system-logs";
 type SolutionSubView = "robots" | "tasks";
@@ -48,19 +53,32 @@ function storeTheme(theme: ThemeMode) {
 }
 
 export default function App() {
-  const { activeId, activeMeta, activate, deactivate } = useActiveSolution();
+  const { activeId, activate } = useActiveSolution();
   const { entries, remove: removeRecent } = useRecentSolutions();
   const [currentView, setCurrentView] = useState<TopView>("solutions");
   const [subView, setSubView] = useState<SolutionSubView>("robots");
+  const [visualizationTarget, setVisualizationTarget] = useState<{
+    solutionId: string;
+    robotId: string;
+  } | null>(null);
   const [inWorkspace, setInWorkspace] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(getStoredTheme);
 
+  const isWorkspaceOpen = inWorkspace && activeId !== null;
+  const visualization = visualizationTarget?.solutionId === activeId ? visualizationTarget : null;
   const isDark = theme === "g100";
   const textSecondary = isDark ? "#c6c6c6" : "#525252";
-  const textTertiary = isDark ? "#a0a0a0" : "#8d8d8d";
+  const sidebarBorder = isDark ? "#393939" : "#e0e0e0";
 
   const solutionsState = useSolutions();
   const artifactsState = useArtifacts();
+
+  useEffect(() => {
+    // The solution header can switch solutions without calling handleActivateSolution.
+    return activeSolutionManager.onChange((id) => {
+      setVisualizationTarget((target) => (target?.solutionId === id ? target : null));
+    });
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -79,6 +97,12 @@ export default function App() {
     await activate(id);
     setInWorkspace(true);
     setSubView("robots");
+    setVisualizationTarget(null);
+  };
+
+  const leaveWorkspace = () => {
+    setVisualizationTarget(null);
+    setInWorkspace(false);
   };
 
   const renderSolutionContent = () => {
@@ -94,51 +118,59 @@ export default function App() {
       );
     }
 
-    const isDark = theme === "g100";
-
     return (
-      <div style={{ display: "flex", height: "100%" }}>
-        <div
-          style={{
-            width: "220px",
-            background: isDark ? "#262626" : "#f4f4f4",
-            borderRight: isDark ? "1px solid #393939" : "1px solid #e0e0e0",
-            padding: "1rem 0",
-            flexShrink: 0,
-          }}
-        >
+      <div
+        className={visualization ? "solution-workspace--visualizing" : undefined}
+        style={{ display: "flex", height: "100%" }}
+      >
+        <div className="solution-workspace-nav" role="navigation" aria-label="Workspace navigation">
           {sidebarItems.map((item) => (
-            <div
+            <button
               key={item.key}
-              onClick={() => setSubView(item.key)}
-              style={{
-                padding: "0.75rem 1.5rem",
-                cursor: "pointer",
-                background: subView === item.key ? (isDark ? "#393939" : "#e0e0e0") : "transparent",
-                color: isDark ? "#f4f4f4" : "#161616",
-                fontSize: "0.875rem",
-                fontWeight: subView === item.key ? 600 : 400,
-                borderLeft: subView === item.key ? "3px solid #0f62fe" : "3px solid transparent",
-                transition: "background 0.2s ease, border-color 0.2s ease, font-weight 0.2s ease",
+              type="button"
+              aria-current={subView === item.key ? "true" : undefined}
+              onClick={() => {
+                setVisualizationTarget(null);
+                setSubView(item.key);
               }}
             >
               {item.label}
-            </div>
+            </button>
           ))}
         </div>
 
-        <div style={{ flex: 1, overflow: "auto", padding: "1.5rem" }}>
-          {subView === "robots" && (
-            <RobotsView
-              solutionId={activeId}
-              onBackToSolutions={() => setInWorkspace(false)}
-            />
-          )}
-          {subView === "tasks" && (
-            <TasksView
-              solutionId={activeId}
-              onBackToSolutions={() => setInWorkspace(false)}
-            />
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "hidden" }}>
+          {visualization ? (
+            <Suspense
+              fallback={<div role="status" style={{ padding: "1.5rem" }}>Loading robot visualization...</div>}
+            >
+              <RobotVisualizationPage
+                key={`${visualization.solutionId}:${visualization.robotId}`}
+                solutionId={visualization.solutionId}
+                robotId={visualization.robotId}
+                theme={theme}
+                onBack={() => setVisualizationTarget(null)}
+              />
+            </Suspense>
+          ) : (
+            <div style={{ height: "100%", boxSizing: "border-box", overflow: "auto", padding: "1.5rem" }}>
+              {subView === "robots" && (
+                <RobotsView
+                  key={activeId}
+                  solutionId={activeId}
+                  onBackToSolutions={leaveWorkspace}
+                  onOpenVisualization={(robotId) => {
+                    setVisualizationTarget({ solutionId: activeId, robotId });
+                  }}
+                />
+              )}
+              {subView === "tasks" && (
+                <TasksView
+                  solutionId={activeId}
+                  onBackToSolutions={leaveWorkspace}
+                />
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -165,18 +197,101 @@ export default function App() {
             flex: 1;
             min-height: 0;
           }
+          .cds--header.solution-workspace-header {
+            position: relative;
+            flex-shrink: 0;
+          }
+          .solution-workspace-nav {
+            width: 220px;
+            flex-shrink: 0;
+            padding: 1rem 0;
+            background: ${isDark ? "#262626" : "#f4f4f4"};
+            border-inline-end: 1px solid ${sidebarBorder};
+          }
+          .solution-workspace-nav > button {
+            display: block;
+            width: 100%;
+            padding: 0.75rem 1.5rem;
+            border: 0 solid transparent;
+            border-inline-start-width: 3px;
+            background: transparent;
+            color: ${isDark ? "#f4f4f4" : "#161616"};
+            font: inherit;
+            font-size: 0.875rem;
+            text-align: start;
+            cursor: pointer;
+            transition: background 0.2s ease, border-color 0.2s ease, font-weight 0.2s ease;
+          }
+          .solution-workspace-nav > button[aria-current="true"] {
+            background: ${sidebarBorder};
+            border-color: #0f62fe;
+            font-weight: 600;
+          }
+          .solution-workspace-nav > button:focus-visible {
+            outline: 2px solid var(--cds-focus);
+            outline-offset: -2px;
+          }
+          @media (max-width: 760px) {
+            .cds--header.solution-workspace-header {
+              flex-wrap: wrap;
+              block-size: auto;
+            }
+            .solution-workspace-header .cds--header__nav {
+              flex: 1 1 100%;
+              order: 1;
+              padding-inline-start: 0;
+            }
+            .solution-workspace-header .cds--header__nav::before {
+              display: none;
+            }
+            .solution-workspace-header .cds--header__menu-bar {
+              flex-wrap: wrap;
+            }
+            .solution-workspace-header .cds--header__menu-item {
+              min-block-size: 2.5rem;
+              padding-inline: 0.75rem;
+            }
+            .solution-workspace-banner > div > span:nth-child(2) {
+              min-width: 0;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+            }
+            .solution-workspace--visualizing {
+              flex-direction: column;
+            }
+            .solution-workspace--visualizing > .solution-workspace-nav {
+              display: flex;
+              flex-wrap: wrap;
+              width: auto;
+              padding: 0;
+              border-inline-end: 0;
+              border-block-end: 1px solid ${sidebarBorder};
+            }
+            .solution-workspace--visualizing > .solution-workspace-nav > button {
+              flex: 1 0 auto;
+              width: auto;
+              padding-inline: 1rem;
+              border-inline-start-width: 0;
+              border-block-end-width: 3px;
+              text-align: center;
+            }
+          }
         `}</style>
         <a href="#main-content" className="cds--visually-hidden">
           Skip to main content
         </a>
-        <Header aria-label="RobotOps Studio">
+        <Header
+          aria-label="RobotOps Studio"
+          className={isWorkspaceOpen ? "solution-workspace-header" : undefined}
+        >
           <SkipToContent />
           <HeaderName prefix="RobotOps">Studio</HeaderName>
           <HeaderNavigation aria-label="Main navigation">
             <HeaderMenuItem
               onClick={() => {
                 setCurrentView("solutions");
-                if (inWorkspace) setInWorkspace(false);
+                if (inWorkspace) leaveWorkspace();
               }}
               isActive={currentView === "solutions"}
             >
@@ -185,7 +300,7 @@ export default function App() {
             <HeaderMenuItem
               onClick={() => {
                 setCurrentView("artifacts");
-                if (inWorkspace) setInWorkspace(false);
+                if (inWorkspace) leaveWorkspace();
               }}
               isActive={currentView === "artifacts"}
             >
@@ -194,7 +309,7 @@ export default function App() {
             <HeaderMenuItem
               onClick={() => {
                 setCurrentView("system-logs");
-                if (inWorkspace) setInWorkspace(false);
+                if (inWorkspace) leaveWorkspace();
               }}
               isActive={currentView === "system-logs"}
             >
@@ -221,9 +336,13 @@ export default function App() {
           </HeaderGlobalBar>
         </Header>
 
-        {activeId && inWorkspace && <ActiveSolutionHeader />}
+        {isWorkspaceOpen && (
+          <div className="solution-workspace-banner">
+            <ActiveSolutionHeader />
+          </div>
+        )}
 
-        {inWorkspace && activeId ? (
+        {isWorkspaceOpen ? (
           <div id="main-content" style={{ overflow: "hidden" }}>
             {renderSolutionContent()}
           </div>

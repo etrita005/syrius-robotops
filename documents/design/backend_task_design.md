@@ -532,7 +532,7 @@ Same as `SshFileTransferTask`.
 
 ### Notes
 
-- Hardcoded local path: resolved to `res/upgrade_bup.sh` relative to the backend source root
+- Hardcoded local path: `res/upgrade_bup.sh` in the backend root, resolved from `fileURLToPath(import.meta.url)` on Node.js 18
 - Hardcoded remote path: `/tmp/upgrade_bup.sh`
 - `sudo` forced to `true`, `verifyChecksum` forced to `false`, `retryCount` forced to `1`
 - The remote script is consumed by `UpgradeBUPTask` which runs it in the upgrade command chain
@@ -946,7 +946,7 @@ Transfers the local `update-iot-gateway-config.py` Python script to `/tmp/update
 
 Inherits all from `SshFileTransferTask`. The `localFilePath` and `remoteFilePath` are hardcoded:
 
-- **localFilePath**: `src/backend/res/update-iot-gateway-config.py` (resolved relative to task module)
+- **localFilePath**: `src/backend/res/update-iot-gateway-config.py` (resolved relative to `fileURLToPath(import.meta.url)` on Node.js 18)
 - **remoteFilePath**: `/tmp/update-iot-gateway-config.py`
 - **verifyChecksum**: `false`
 - **retryCount**: `1`

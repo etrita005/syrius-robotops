@@ -2,7 +2,7 @@ export class AppError extends Error {
   constructor(
     public code: string,
     message: string,
-    public statusCode: 400 | 401 | 403 | 404 | 409 | 500 = 400
+    public statusCode: 400 | 401 | 403 | 404 | 409 | 500 | 502 | 504 = 400
   ) {
     super(message);
     this.name = "AppError";
@@ -132,5 +132,49 @@ export class ImportInvalidArchiveError extends AppError {
 export class ImportIdCollisionError extends AppError {
   constructor(id: string) {
     super("IMPORT_ID_COLLISION", `Import cancelled due to ID conflict with '${id}'.`, 409);
+  }
+}
+
+export class InvalidVisualizationPageInstanceError extends AppError {
+  constructor() {
+    super("INVALID_VISUALIZATION_PAGE_INSTANCE", "pageInstanceId must be a valid UUID.", 400);
+  }
+}
+
+export class VisualizationSessionConflictError extends AppError {
+  constructor() {
+    super(
+      "VISUALIZATION_SESSION_CONFLICT",
+      "pageInstanceId is already associated with another visualization session.",
+      409
+    );
+  }
+}
+
+export class VisualizationSessionNotFoundError extends AppError {
+  constructor() {
+    super(
+      "VISUALIZATION_SESSION_NOT_FOUND",
+      "Visualization session is unavailable or expired.",
+      404
+    );
+  }
+}
+
+export class VisualizationSshFailedError extends AppError {
+  constructor(message = "Failed to establish SSH tunnel.") {
+    super("VISUALIZATION_SSH_FAILED", message, 502);
+  }
+}
+
+export class VisualizationSshTimeoutError extends AppError {
+  constructor() {
+    super("VISUALIZATION_SSH_TIMEOUT", "SSH connection timed out.", 504);
+  }
+}
+
+export class VisualizationListenFailedError extends AppError {
+  constructor() {
+    super("VISUALIZATION_LISTEN_FAILED", "Failed to create local tunnel listener.", 500);
   }
 }

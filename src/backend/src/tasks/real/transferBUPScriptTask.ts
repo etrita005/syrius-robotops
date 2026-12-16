@@ -1,8 +1,9 @@
 import type { ValueMap } from "flowed";
 import { SshFileTransferTask, type SshFileTransferParams } from "./sshFileTransferTask.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const SCRIPT_PATH = join(import.meta.dirname!, "..", "..", "..", "res", "upgrade_bup.sh");
+const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "res", "upgrade_bup.sh");
 const REMOTE_SCRIPT_PATH = "/tmp/upgrade_bup.sh";
 
 export class TransferBUPScriptTask extends SshFileTransferTask {

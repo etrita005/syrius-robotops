@@ -569,6 +569,12 @@ TaskFlowEngine 持久化的 `user` 类型任务（Flow）数据 Schema：
 - 成功结果在 `SshCommandTask` 结果基础上追加 `thresholds`（回读的四个值）与 `verified: true`；DAG 预期结果变量为 `thresholds_set`。
 - 任务执行记录保留在 Tasks 子界面，可由用户查看状态与结果。
 
+**FR-SOL-021c**：系统应提供从当前机器人进入 `robot_visualization` 独立页面的入口。
+
+- 网格与列表操作区均提供相邻的 Diagnostics 和 robot_visualization 图标按钮；Diagnostics 保持现有浮窗行为。
+- 可视化页面自动带入当前机器人并连接；SSH 22 端口直接连接，非 22 端口由后端建立随页面会话关闭的 SSH 隧道。
+- 保留手动 Disconnect / Connect，取消 Saved Robots 和机器人身份持久化；详细功能、安全与生命周期要求见[robot_visualization 需求](robot_visualization_requirements.md)。
+
 **FR-SOL-022**：系统应支持编辑机器人别名和地址。
 
 - 用户在列表中可直接编辑 `alias` 字段（内联编辑或弹窗编辑）。
@@ -862,7 +868,9 @@ graph LR
 
 **UI-ROB-012**：确认对话框提交后，主按钮进入禁用/加载状态直至请求返回；成功时以成功提示告知（如 "Shutdown command sent"），失败时以不自动消失的错误提示展示失败原因。
 
-**UI-ROB-013**：机器人列表和卡片在电源按钮旁提供 `Diagnostics` 按钮。浮窗标题显示机器人名称（别名）、IP 或主机名，以及有值时的 `ThingId`，详见[机器人诊断需求](robot_diagnostics_requirements.md)。界面文案全部使用英文；既有 API 字段 `thingsId` 不变。
+**UI-ROB-013**：机器人列表和卡片在电源按钮旁提供 `Diagnostics` 图标按钮（而非文字按钮），具有 tooltip 和可访问名称。点击后浮窗标题显示机器人名称（别名）、IP 或主机名，以及有值时的 `ThingId`，详见[机器人诊断需求](robot_diagnostics_requirements.md)。界面文案全部使用英文；既有 API 字段 `thingsId` 不变。
+
+**UI-ROB-014**：Diagnostics 旁提供 `Open robot_visualization` 图标按钮，点击打开当前 Solution 内指定机器人的独立可视化页面，不使用浮窗。页面标题显示 `robot_visualization`、机器人名称、地址、SSH/WS 端口和有值时的 `ThingId`；取消 Saved Robots。完整布局与状态见[robot_visualization UI/UX 规格](../ui-ux/solution-management/robots/robot-visualization/ui_ux_spec.md)。
 
 **UI-TASK-001**：打开解决方案后，左侧导航栏的 "Tasks" 入口点击进入 Tasks 子界面。
 

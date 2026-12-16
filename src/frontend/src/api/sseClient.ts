@@ -34,10 +34,12 @@ class SharedSseConnection {
   private refCount = 0;
   private memStoreListeners = new Map<string, Set<(data: MemStoreSseEventData) => void>>();
   private eventListeners = new Set<SseEventListener>();
+  private openListeners = new Set<() => void>();
 
   subscribeMemStoreKey(
     key: string,
-    listener: (data: MemStoreSseEventData) => void
+    listener: (data: MemStoreSseEventData) => void,
+    onOpen?: () => void,
   ): () => void {
     let set = this.memStoreListeners.get(key);
     if (!set) {
@@ -45,6 +47,7 @@ class SharedSseConnection {
       this.memStoreListeners.set(key, set);
     }
     set.add(listener);
+    if (onOpen) this.openListeners.add(onOpen);
     this.acquire();
     return () => {
       const listeners = this.memStoreListeners.get(key);
@@ -54,6 +57,7 @@ class SharedSseConnection {
           this.memStoreListeners.delete(key);
         }
       }
+      if (onOpen) this.openListeners.delete(onOpen);
       this.release();
     };
   }
@@ -73,6 +77,7 @@ class SharedSseConnection {
 
     const eventSource = new EventSource(SSE_URL);
     this.eventSource = eventSource;
+    eventSource.addEventListener("open", this.handleOpen);
 
     for (const eventType of MEMSTORE_EVENT_TYPES) {
       eventSource.addEventListener(eventType, this.handleMemStoreEvent);
@@ -88,6 +93,7 @@ class SharedSseConnection {
 
     const eventSource = this.eventSource;
     this.eventSource = null;
+    eventSource.removeEventListener("open", this.handleOpen);
     for (const eventType of MEMSTORE_EVENT_TYPES) {
       eventSource.removeEventListener(eventType, this.handleMemStoreEvent);
     }
@@ -96,6 +102,10 @@ class SharedSseConnection {
     }
     eventSource.close();
   }
+
+  private handleOpen = (): void => {
+    for (const listener of this.openListeners) listener();
+  };
 
   private handleMemStoreEvent = (event: MessageEvent): void => {
     const payload = this.parsePayload(event.data);
@@ -141,9 +151,10 @@ const sharedSseConnection = new SharedSseConnection();
 
 export function subscribeMemStoreKey(
   key: string,
-  onData: (data: MemStoreSseEventData) => void
+  onData: (data: MemStoreSseEventData) => void,
+  onOpen?: () => void,
 ): () => void {
-  return sharedSseConnection.subscribeMemStoreKey(key, onData);
+  return sharedSseConnection.subscribeMemStoreKey(key, onData, onOpen);
 }
 
 export function subscribeSseEvents(onEvent: SseEventListener): () => void {

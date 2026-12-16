@@ -11,15 +11,17 @@
 import { chromium } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
 import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { E2E_CONFIG } from "../playwright.config.js";
 
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
 
-const TMP_DIR = resolve(import.meta.dirname!, "../../../documents/user-manual/.tmp-screenshots");
-const MANUAL_FILE = resolve(import.meta.dirname!, "../../../documents/user-manual/robotops-user-manual.md");
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const TMP_DIR = resolve(scriptDir, "../../../documents/user-manual/.tmp-screenshots");
+const MANUAL_FILE = resolve(scriptDir, "../../../documents/user-manual/robotops-user-manual.md");
 const BASE = E2E_CONFIG.baseURL;
 const API = E2E_CONFIG.apiURL;
 

@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type BlackboxRegion = "cn" | "ap";
 
@@ -15,7 +16,7 @@ export const BLACKBOX_S3_BUCKET_AP = "s3://blackbox-report-context-fws-ap-northe
 export const BLACKBOX_S3_PROFILE_CN = "blackbox-cn-northwest-1";
 export const BLACKBOX_S3_PROFILE_AP = "blackbox-ap-northeast-1";
 
-const CERT_ROOT = join(import.meta.dirname, "..", "..", "..", "res", "blackbox");
+const CERT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "res", "blackbox");
 
 export const BLACKBOX_REGIONS: BlackboxRegionConfig[] = [
   {

@@ -1,8 +1,21 @@
 const API_BASE = "/api";
 
-async function request<T>(
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string,
+    public readonly detail?: string
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+async function executeRequest<T>(
   path: string,
-  options?: RequestInit
+  options?: RequestInit,
+  preferDetail = false
 ): Promise<T> {
   const url = `${API_BASE}${path}`;
   let response: Response;
@@ -14,7 +27,8 @@ async function request<T>(
       },
       ...options,
     });
-  } catch (networkErr) {
+  } catch (cause) {
+    if (options?.signal?.aborted) throw cause;
     throw new Error(
       `Network error: unable to connect to ${url}. Is the backend server running?`
     );
@@ -23,23 +37,39 @@ async function request<T>(
   if (!response.ok) {
     let body: Record<string, unknown> = {};
     try {
-      body = (await response.json()) as Record<string, unknown>;
+      const value: unknown = await response.json();
+      if (value && typeof value === "object") body = value as Record<string, unknown>;
     } catch {
       // response body is not JSON
     }
-    const message =
-      (typeof body.error === "string" ? body.error : undefined) ??
-      (typeof body.message === "string" ? body.message : undefined) ??
-      `HTTP ${response.status} ${response.statusText}`;
-    throw new Error(message);
+    const code = typeof body.error === "string" ? body.error : undefined;
+    const detail = typeof body.message === "string" ? body.message : undefined;
+    const message = preferDetail
+      ? detail ?? code ?? `HTTP ${response.status} ${response.statusText}`
+      : code ?? detail ?? `HTTP ${response.status} ${response.statusText}`;
+    throw new ApiError(message, response.status, code, detail);
   }
 
   if (response.status === 204) return undefined as T;
   return response.json();
 }
 
-export async function get<T>(path: string): Promise<T> {
-  return request<T>(path, { method: "GET" });
+async function request<T>(
+  path: string,
+  options?: RequestInit
+): Promise<T> {
+  return executeRequest<T>(path, options, false);
+}
+
+export async function requestDetailed<T>(
+  path: string,
+  options?: RequestInit
+): Promise<T> {
+  return executeRequest<T>(path, options, true);
+}
+
+export async function get<T>(path: string, options?: RequestInit): Promise<T> {
+  return request<T>(path, { ...options, method: "GET" });
 }
 
 export async function post<T>(path: string, body?: unknown): Promise<T> {
