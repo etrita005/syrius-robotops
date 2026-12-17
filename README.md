@@ -13,6 +13,7 @@ RobotOps Studio provides a unified interface for managing multiple robots in the
 | **Solution Management** | Top-level organizational unit. All sub-resources (robots, upgrades, maps, configs, diagnostics, logs) belong to a solution. CRUD, clone, export/import (ZIP), active solution context, recent solutions. Robots support CSV template import and full-list CSV export with available basic info and L4T/Movebase/GGR versions. |
 | **Artifact Management** | Global shared resource store for immutable large files (firmware, maps, etc.). Upload with SHA-256 deduplication, reference counting, artifact selector for cross-module use. |
 | **Task Flow Engine** | DAG-based task execution engine (powered by `flowed`). Create, pause, resume, stop task flows. Built-in resolvers: SshCommandTask, GetRobotBasicInfoTask, GetBlackboxDeviceInfoTask (blackbox device id resolution, supports manual device ids without SSH), CollectBlackboxLogTask (MQTT-based blackbox log collection). SSE real-time status updates. Persistence and crash recovery for user flows. |
+| **Robot Visualization** | Read-only navigation observer opened from each robot's icon action. Automatically connects to the robot's Integration Service WebSocket, renders maps, pose, paths, lasers, sensors, markers, and images, and keeps manual Disconnect / Connect controls. Non-22 SSH robots use a page-owned local SSH forwarding tunnel managed by the backend. Saved Robots are not used. |
 
 ### Architecture
 
@@ -65,7 +66,7 @@ syrius-robotops/
 
 ## Prerequisites
 
-- **Node.js** >= 18
+- **Node.js 18** for source development, builds, and tests
 - **npm** >= 9
 - OS: Windows / macOS / Linux
 
@@ -77,7 +78,7 @@ Use the `src` workspace as the unified frontend/backend dependency entry:
 
 ```bash
 cd src
-npm install
+npm ci --engine-strict
 ```
 
 This installs dependencies for all workspaces:
@@ -262,14 +263,25 @@ npm test
 
 The test runner starts a temporary embedded Object Store instance and API server automatically, runs all test cases, then cleans up. No external services required.
 
-The test script runs as `npx tsx --test --test-force-exit src/test.ts`. `--test-force-exit` is required: the pino worker transport created at module load (`src/logger/index.ts`) holds permanent pipe handles, so without it the test process hangs forever after the suite finishes. The full suite (~330 cases) takes about 100 seconds.
+The backend test script runs `tsx --test src/test.ts` on Node.js 18. Test fixtures release timers and listeners so the process exits normally.
 
 To run a subset, use `--test-name-pattern`:
 
 ```bash
 cd src/backend
-npx tsx --test --test-name-pattern "SSE" --test-force-exit src/test.ts
+npm exec -- tsx --test --test-name-pattern "SSE" src/test.ts
 ```
+
+### Frontend Unit and Component Tests
+
+The visualization frontend tests migrated from the reference tool and the RobotOps connection/lifecycle tests run with Vitest:
+
+```bash
+cd src
+npm --workspace frontend run test
+```
+
+This suite covers protocol decoders, rendering, connection management, state stores, the React page lifecycle, current-robot SSE handling, and API errors.
 
 ### End-to-End (E2E) Tests
 
@@ -291,7 +303,7 @@ All commands run from the `src/` workspace root:
 ```bash
 cd src
 
-npm run test:e2e           # Run all 84 tests (auto-starts servers)
+npm run test:e2e           # Run all tests (auto-starts servers)
 npm run test:e2e:headed    # Run with browser visible
 npm run test:e2e:debug     # Run in debug mode (step-through)
 ```
@@ -324,8 +336,9 @@ Tests are organized by business module, mapping to `documents/test/` test cases:
 | Test Suite | File | Tests | Test Case IDs |
 |-----------|------|-------|--------------|
 | Solution Management | `tests/solution-management.spec.ts` | 8 | TC-E2E-SOL-001 ~ 008, including ZIP download and re-import |
-| Robot Management | `tests/robot-management.spec.ts` | 18 | TC-E2E-ROB-001 ~ 018, including power control and automatic list recovery |
+| Robot Management | `tests/robot-management.spec.ts` | 19 | TC-E2E-ROB-001 ~ 019, including power control, duplicate aliases, and automatic list recovery |
 | Robot Diagnostics | `tests/robot-diagnostics.spec.ts` | 5 | TC-DIAG-001 ~ 008 |
+| Robot Visualization | `tests/robot-visualization.spec.ts` | 8 | TC-E2E-RV-001 ~ 014, direct/tunnel sessions, reconnect, cleanup, concurrent tabs, Solution switching, and mobile controls |
 | Task Management | `tests/task-management.spec.ts` | 55 | TC-E2E-TASK-001 ~ 022, TC-E2E-STH-001 ~ 002, AE/GGR3/DB3/UAC/BBL suites |
 | Artifact Management | `tests/artifact-management.spec.ts` | 5 | TC-E2E-ART-001 ~ 005 |
 | System Logs | `tests/system-logs.spec.ts` | 7 | TC-E2E-SL-001 ~ 007 |
@@ -345,9 +358,10 @@ Shared fixtures and API utility helpers are in `fixtures/test-fixture.ts`.
 | Robot Power Control | TC-PWR-001 ~ TC-PWR-013 | Shutdown (D-Bus) and reboot commands, validation, failure tolerance (all failures ignored), `RobotPowerService`, REST endpoint, batch DAGs |
 | Set Charging Thresholds | TC-STH-001 ~ TC-STH-006 | Four-threshold D-Bus set, 5 s sleep + GetThresholds read-back verification, validation before SSH, sudo-free single-retry execution, mock, flow integration |
 | Robot Diagnostics | [TC-DIAG-001 ~ 008](documents/test/robot_diagnostics_test_cases.md) | Model-specific instances, mocked WebSocket, range and intensity filters, raw sample counts, stop/retry/close |
-| E2E (Playwright) | TC-E2E-SOL/ROB/TASK/STH/ART/SL/CROSS/BBL | 104 browser-based tests against mock backend |
+| Robot Visualization | [TC-RV / TC-E2E-RV](documents/test/robot_visualization_test_cases.md) | SSH tunnel lifecycle, session API, page auto/manual connection, cleanup, reference protocol/render regression |
+| E2E (Playwright) | TC-E2E-SOL/ROB/TASK/STH/ART/SL/CROSS/RV | Browser-based tests against the mock backend |
 
-Test case documents: `documents/test/solution_management_test_cases.md`, `documents/test/artifact_management_test_cases.md`, `documents/test/task_flow_engine_test_cases.md`, `documents/test/cross_module_test_cases.md`, `documents/test/blackbox_log_collection_test_cases.md`, `documents/test/robot_power_control_test_cases.md`, `documents/test/set_thresholds_test_cases.md`
+Test case documents: `documents/test/solution_management_test_cases.md`, `documents/test/artifact_management_test_cases.md`, `documents/test/task_flow_engine_test_cases.md`, `documents/test/cross_module_test_cases.md`, `documents/test/blackbox_log_collection_test_cases.md`, `documents/test/robot_power_control_test_cases.md`, `documents/test/set_thresholds_test_cases.md`, `documents/test/robot_diagnostics_test_cases.md`, `documents/test/robot_visualization_test_cases.md`
 
 ## Generating the User Manual
 
@@ -383,11 +397,19 @@ The generated manual covers 7 chapters organized by module:
 
 Each section includes a full-page screenshot with a descriptive caption explaining the interface and workflows.
 
+### Robot Visualization
+
+In the Robots grid or list, click the icon button whose tooltip is **Open robot visualization**, next to the Diagnostics icon. The page is read-only and replaces the Robots workspace rather than opening a modal. Its title shows `robot_visualization`, the robot alias, address, SSH port, WebSocket port `10081`, and ThingId once available. The page automatically connects after its connection channel is ready, while the **Disconnect** and **Connect** buttons remain available. Disconnect closes only the robot WebSocket and clears the latest robot data; the SSH tunnel stays ready so Connect can reuse it. Leaving or reloading the page closes the tunnel.
+
+SSH port `22` robots connect directly to `ws://<address>:10081`. For other SSH ports the backend uses the configured robot SSH credentials to forward `127.0.0.1:<localPort>` to the robot's `127.0.0.1:10081`. It prefers local port `10081` and selects a free port when occupied. Open RobotOps on the backend's workstation using `localhost` or a loopback address. The page cancels its tunnel when it closes, including while SSH is starting; its 90-second heartbeat lease covers undelivered close requests. View switches do not reuse a previous robot, and camera streams start off on each entry. Saved Robots is intentionally removed.
+
+For SSH host verification, set `ROBOTOPS_VISUALIZATION_SSH_HOST_KEYS` to a JSON map from `host:port` to a trusted OpenSSH `SHA256:` fingerprint. Once configured, a missing or mismatched fingerprint prevents a tunnel from opening. Without the map, the app logs a warning and retains the existing trusted-network SSH behavior. See the [requirements](documents/requirements/robot_visualization_requirements.md) and [design](documents/design/robot_visualization_design.md).
+
 ### Robot Diagnostics
 
 The default minimum range is `0.1` m for LiDAR and `0.025` m for Line LiDAR. Intensity filtering is off by default for both. Leave both intensity limits blank to keep it off, or enter both limits to exclude points within the inclusive interval. `Samples Received` counts all incoming points before filtering (one sample per Sonar range message) and resets every acquisition period.
 
-In the Robots list or grid, click **Diagnostics** next to the power buttons. The dialog title shows the robot name (Alias), IP address or hostname, and ThingId when available. In **LiDAR / Sonar Obstacle Detection**, set the acquisition period (default: 1 second) and click **Start**. The window shows each instance's minimum and maximum Range in meters and the timestamp of the most recently received sensor frame, shown exactly as provided by the sensor with three decimal places (not converted to UTC). Click **Stop** to preserve the last displayed result; starting again clears it. The browser must be able to reach the robot's `ws://<host>:10081` on the trusted local network. HTTPS deployments usually block this insecure WebSocket connection.
+In the Robots list or grid, click the **Diagnostics** icon button (pulse icon) next to the power buttons. The dialog title shows the robot name (Alias), IP address or hostname, and ThingId when available. In **LiDAR / Sonar Obstacle Detection**, set the acquisition period (default: 1 second) and click **Start**. The window shows each instance's minimum and maximum Range in meters and the timestamp of the most recently received sensor frame, shown exactly as provided by the sensor with three decimal places (not converted to UTC). Click **Stop** to preserve the last displayed result; starting again clears it. The browser must be able to reach the robot's `ws://<host>:10081` on the trusted local network. HTTPS deployments usually block this insecure WebSocket connection.
 
 ### Viewing the Manual
 

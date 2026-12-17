@@ -1,6 +1,5 @@
-import { Hono } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { serve } from "@hono/node-server";
-import { cors } from "hono/cors";
 import { ObjectStore } from "./services/objectStore.js";
 import { ChecksumService } from "./services/checksumService.js";
 import { ArtifactService } from "./services/artifactService.js";
@@ -11,6 +10,10 @@ import { createObjectStoreRoutes } from "./routes/objectStoreRoutes.js";
 import { createArtifactRoutes } from "./routes/artifactRoutes.js";
 import { createSolutionRoutes } from "./routes/solutionRoutes.js";
 import { createRobotRoutes } from "./routes/robotRoutes.js";
+import { createRobotVisualizationRoutes, isVisualizationSessionPath } from "./routes/robotVisualizationRoutes.js";
+import { RobotVisualizationService } from "./services/robotVisualizationService.js";
+import { SshTunnelManager, type TunnelManager } from "./services/sshTunnelManager.js";
+import { MockSshTunnelManager } from "./services/mockSshTunnelManager.js";
 import { createMemStoreRoutes } from "./routes/memStoreRoutes.js";
 import { createTaskFlowRoutes } from "./routes/taskFlowRoutes.js";
 import { createSseRoutes } from "./routes/sseRoutes.js";
@@ -80,7 +83,7 @@ import {
 } from "./tasks/index.js";
 import { MemStore } from "./memStore/index.js";
 import { SystemLogService } from "./services/systemLogService.js";
-import { SSH_USERNAME, SSH_PASSWORD } from "./config.js";
+import { getVisualizationSshHostVerifier, SSH_USERNAME, SSH_PASSWORD } from "./config.js";
 import { configureLogger, createLogger } from "./logger/index.js";
 import { loadAppConfig, parseCliArgs, resolveRuntimePaths, isPkgRuntime } from "./runtime/appConfig.js";
 import { StaticAssetService } from "./static/staticAssetService.js";
@@ -88,6 +91,29 @@ import { createStaticRoutes } from "./static/staticRoutes.js";
 import { exec } from "node:child_process";
 
 const startupLog = createLogger("App");
+
+const cors = (): MiddlewareHandler => async (c, next) => {
+  c.header("Access-Control-Allow-Origin", "*");
+  c.header("Access-Control-Allow-Methods", "GET,HEAD,PUT,POST,DELETE,PATCH");
+  if (c.req.method === "OPTIONS") {
+    const requested = c.req.header("Access-Control-Request-Headers");
+    if (requested) {
+      c.header("Access-Control-Allow-Headers", requested.split(/\s*,\s*/).join(","));
+      c.header("Vary", "Access-Control-Request-Headers");
+    }
+    return c.body(null, 204);
+  }
+  await next();
+};
+
+function getNodePeerAddress(c: Context): string | undefined {
+  const env = c.env as {
+    server?: { incoming?: { socket?: { remoteAddress?: string } } };
+    incoming?: { socket?: { remoteAddress?: string } };
+  } | undefined;
+  const bindings = env?.server ?? env;
+  return bindings?.incoming?.socket?.remoteAddress;
+}
 
 function openBrowser(url: string): void {
   const platform = process.platform;
@@ -231,19 +257,32 @@ async function main(): Promise<void> {
 
   const robotPowerTaskClass = config.runtime.mock ? MockRobotPowerTask : RobotPowerTask;
   const robotPowerService = new RobotPowerService(robotService, robotPowerTaskClass);
+  const verifyVisualizationHost = config.runtime.mock
+    ? undefined : getVisualizationSshHostVerifier(process.env.ROBOTOPS_VISUALIZATION_SSH_HOST_KEYS);
+  const tunnelManager: TunnelManager = config.runtime.mock
+    ? new MockSshTunnelManager()
+    : new SshTunnelManager({ username: SSH_USERNAME, password: SSH_PASSWORD, verifyHost: verifyVisualizationHost });
+  const robotVisualizationService = new RobotVisualizationService(robotService, tunnelManager);
 
   taskFlowEngine.setFlowContext({ memStore: memStoreInstance, artifactService });
 
   solutionService.onSolutionRemove((solutionId: string) => {
     robotService.removeSolutionCache(solutionId);
+    void tunnelManager.closeSolution(solutionId, "solution-removed").catch((err: unknown) => {
+      log.warn({ solutionId, err: err instanceof Error ? err.message : String(err) }, "Visualization tunnel cleanup failed");
+    });
   });
   solutionService.onSolutionClose((solutionId: string) => {
     robotService.removeSolutionCache(solutionId);
+    void tunnelManager.closeSolution(solutionId, "solution-closed").catch((err: unknown) => {
+      log.warn({ solutionId, err: err instanceof Error ? err.message : String(err) }, "Visualization tunnel cleanup failed");
+    });
   });
 
   const app = new Hono();
 
-  app.use("*", cors());
+  const defaultCors = cors();
+  app.use("*", (c, next) => isVisualizationSessionPath(c.req.path) ? next() : defaultCors(c, next));
 
   app.use("*", async (c, next) => {
     const start = Date.now();
@@ -251,17 +290,29 @@ async function main(): Promise<void> {
     const duration = Date.now() - start;
     const status = c.res.status;
     const method = c.req.method;
-    const path = c.req.path;
+    const path = isVisualizationSessionPath(c.req.path)
+      ? c.req.path.replace(/(\/visualization\/session\/)[0-9a-f-]{36}(?=\/|$)/i, "$1:sessionId")
+      : c.req.path;
     log.info({ method, path, status, durationMs: duration }, "HTTP request");
   });
 
   app.get("/api/health", (c) => c.json({ status: "ok" }));
 
+  let shutdown: Promise<void> | undefined;
+  const notifyShutdown = (reason: string): Promise<void> => shutdown ??= tunnelManager.closeAll(reason)
+    .catch(() => { log.warn({ reason }, "Visualization tunnel shutdown cleanup failed"); });
+  process.once("SIGINT", () => {
+    void notifyShutdown("signal-sigint").finally(() => process.exit(0));
+  });
+  process.once("SIGTERM", () => {
+    void notifyShutdown("signal-sigterm").finally(() => process.exit(0));
+  });
+
   app.post("/api/shutdown", async (c) => {
     log.info("Shutdown requested via API");
-    c.json({ message: "Server shutting down..." });
-    setTimeout(() => process.exit(0), 300);
-    return c.body(null);
+    await notifyShutdown("api-shutdown");
+    setTimeout(() => process.exit(0), 100);
+    return c.json({ message: "Server shutting down..." });
   });
 
   const systemLogService = new SystemLogService({
@@ -275,6 +326,10 @@ async function main(): Promise<void> {
   app.route("/api/artifacts", createArtifactRoutes(artifactService));
   app.route("/api/solutions", createSolutionRoutes(solutionService));
   app.route("/api/solutions/:solutionId/robots", createRobotRoutes(robotService, robotPowerService));
+  app.route(
+    "/api/solutions/:solutionId/robots",
+    createRobotVisualizationRoutes(robotVisualizationService, getNodePeerAddress)
+  );
   app.route("/api/memstore", createMemStoreRoutes(memStoreInstance));
   app.route("/api/sse", createSseRoutes(sseManager));
 

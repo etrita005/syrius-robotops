@@ -61,6 +61,7 @@ export function ActiveSolutionHeader() {
       </Button>
 
       <ComposedModal
+        aria-label="Switch Solution"
         open={showSwitcher}
         onClose={() => setShowSwitcher(false)}
       >

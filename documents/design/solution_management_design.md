@@ -997,8 +997,8 @@ v1/solutions/{solutionId}/{feature-namespace}/{resourceId}
 - **Breadcrumb**: Navigation breadcrumb showing "Solutions > {Solution Name} > Robots".
 - **Table columns**: `alias` (inline-editable), `address` (displayed as `<host>:<port>`, e.g. `192.168.1.101:22`), `model`, `robotSN`, `thingsId`, `megaCosmOSVersion`, action column (Shutdown, Reboot, View Details, Delete).
 - **Grid view**: Card layout showing robot alias, address, model, SN, OS version, plus Shutdown / Reboot icon buttons at the bottom of each card.
-- **Toolbar**: Search input (filter by alias/address/model/SN substring), "Add Robot" button, view mode toggle (grid/list). The page title area also provides "Download Template", "Import CSV" and "Export CSV"; export is disabled for an empty list.
-- **Batch selection**: Checkbox per row; "Batch Delete" danger button appears in toolbar when items selected.
+- **Toolbar**: Search input (filter by alias/address/model/SN substring), "Add Robot" button, view mode toggle (grid/list). The page title area also provides "Download Template", "Import CSV" and "Export CSV"; export is disabled for an empty list. `Add Robot`, `Batch Delete`, `Sort`, and Grid/List buttons use Carbon `size="sm"` so their 32px height matches across the toolbar.
+- **Batch selection**: Checkbox per row; "Batch Delete" danger `size="sm"` button appears in toolbar when items selected.
 - **Notifications**: Success/error notifications auto-dismiss after 5 seconds.
 - **Empty state**: Illustration and "Add your first robot" button.
 
@@ -1052,7 +1052,7 @@ v1/solutions/{solutionId}/{feature-namespace}/{resourceId}
     - `multiple`：复选框列表，支持 "Select All"，至少选一个。
     - `single`：单选按钮列表，必须且只能选一个。
   - 提供搜索框，按 alias / address 过滤。
-  - 若任务类型声明 `manualDeviceIdInput: true`（如 Collect BlackBox Logs），在机器人列表下方额外渲染 Carbon `TextArea`（"Device IDs"），逐行输入 device id（按行去重、去空白）。手动 device id 与勾选机器人**可并存**，二者合计至少一个即可进入下一步。
+  - 若任务类型声明 `manualDeviceIdInput: true`（如 Collect BlackBox Logs），在机器人列表下方额外渲染 Carbon `TextArea`（界面标签 "Thing IDs"），逐行输入 Thing ID（按行去重、去空白）。内部仍使用现有 `manualDeviceIdInput` / `deviceId` 字段，后端接口不变；手动值与勾选机器人**可并存**，二者合计至少一个即可进入下一步。
 - **Step 3 — 配置参数**：
   - 根据已选任务类型的 `params` 定义自动生成表单：
     - `artifact` → 内嵌 Artifact 列表（搜索 + 单选）。
@@ -1061,7 +1061,7 @@ v1/solutions/{solutionId}/{feature-namespace}/{resourceId}
     - `select` → Carbon `Select` + `SelectItem`（选项来自 `options`）。
   - 必填项标红星号，未填完禁止进入下一步。
 - **Step 4 — 确认并创建**：
-  - 展示摘要：任务类型、目标机器人（别名列表）、手动输入的 Device IDs、参数值。
+  - 展示摘要：任务类型、目标机器人（别名列表）、手动输入的 Thing IDs、参数值。
   - 点击 "Create" 后，前端遍历所选机器人以及手动输入的 device id，逐个调用 `POST /api/flows`：
     - 勾选机器人：`input` 含 `solutionId`、`robotIds:[robotId]`、`robotIp`、`robotPort`、`deviceId:""` 与参数。
     - 手动 device id：`input` 含 `solutionId`、`robotIds:[deviceId]`、`deviceId`、`robotIp:""`、`robotPort:22` 与参数；blackbox DAG 的 `fetch_info`（`GetBlackboxDeviceInfoTask`）直接使用该 device id，不发起 SSH 查询。

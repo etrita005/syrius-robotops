@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
 interface StartOptions {
@@ -54,7 +55,7 @@ async function waitForReady(child: ReturnType<typeof spawn>, timeoutMs = 30000):
 async function main(): Promise<void> {
   const { port, dataDir } = parseArgs();
   const absDataDir = resolve(dataDir);
-  const backendRoot = resolve(import.meta.dirname!, "../../backend");
+  const backendRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../backend");
 
   await mkdir(absDataDir, { recursive: true });
   await mkdir(resolve(absDataDir, "logs"), { recursive: true });

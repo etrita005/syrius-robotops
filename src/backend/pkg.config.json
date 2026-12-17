@@ -12,6 +12,6 @@
       "node24-linux-x64",
       "node24-linuxstatic-x64"
     ],
-    "outputPath": "../../release/_raw"
+    "outputPath": "../../release/robotops-studio"
   }
 }

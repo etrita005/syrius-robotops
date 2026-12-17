@@ -7,6 +7,7 @@ import { TaskFlowEngine } from "./services/taskFlowEngine/taskFlowEngine.js";
 
 // Side-effect import: registers BaseTask test cases under node:test.
 import "./baseTask.test.js";
+import "./robotVisualization.test.js";
 import type { FlowRecord, FlowSummary, FlowType, TaskState } from "./services/taskFlowEngine/taskFlowEngine.js";
 import { ResolverRegistry } from "./services/taskFlowEngine/resolverRegistry.js";
 import { SseManager } from "./services/sseManager.js";
@@ -3165,7 +3166,7 @@ function createEnhancedTestServices() {
   const solutionService = new SolutionService(objStore, artifactService);
   const engine = createTestTaskFlowEngine(objStore);
   const sseManager = new SseManager();
-  const memStore = new MemStore();
+  const memStore = createManagedMemStore();
   const robotService = new RobotService(objStore, engine, sseManager, memStore);
   return { solutionService, robotService, engine, sseManager, memStore, objStore: objStore as unknown as EnhancedObjectStore, artifactService };
 }
@@ -3184,7 +3185,19 @@ function createTestTaskFlowEngine(objectStore?: unknown): TaskFlowEngine {
 }
 
 const testEngines = new Set<TaskFlowEngine>();
+const testMemStores = new Set<MemStore>();
+
+function createManagedMemStore(handler?: CacheEventHandler): MemStore {
+  const store = new MemStore(handler);
+  testMemStores.add(store);
+  return store;
+}
+
 after(() => {
+  for (const store of testMemStores) {
+    store.destroy();
+  }
+  testMemStores.clear();
   for (const engine of testEngines) {
     engine.destroy();
   }
@@ -3813,7 +3826,7 @@ describe("Solution Routes - API", () => {
     const solutionService = new SolutionService(objStore, artifactService);
     const engine = createTestTaskFlowEngine(objStore);
     const sseManager = new SseManager();
-    const memStore = new MemStore();
+    const memStore = createManagedMemStore();
     const robotService = new RobotService(objStore, engine, sseManager, memStore);
     const app = new Hono();
     app.route("/api/solutions", createSolutionRoutes(solutionService));
@@ -3922,9 +3935,10 @@ describe("RobotService - MemStore & TaskFlow Integration", () => {
       sse,
       registry
     );
+    testEngines.add(engine);
 
     const sseManager = new SseManager();
-    const memStore = new MemStore();
+    const memStore = createManagedMemStore();
     const robotService = new RobotService(objStore, engine, sseManager, memStore);
     engine.setFlowContext({ memStore });
 
@@ -4239,7 +4253,7 @@ describe("RobotService - MemStore & TaskFlow Integration", () => {
 
 describe("MemStore Unit Tests", () => {
   function createTestMemStore(handler?: CacheEventHandler): MemStore {
-    return new MemStore(handler);
+    return createManagedMemStore(handler);
   }
 
   function createTrackingHandler(): {
@@ -4602,7 +4616,7 @@ describe("Robot Routes - API", () => {
     const solutionService = new SolutionService(objStore);
     const engine = createTestTaskFlowEngine(objStore);
     const sseManager = new SseManager();
-    const memStore = new MemStore();
+    const memStore = createManagedMemStore();
     const robotService = new RobotService(objStore, engine, sseManager, memStore);
     engine.setFlowContext({ memStore });
     robotServiceInstances.push(robotService);
@@ -5304,7 +5318,7 @@ describe("Robot CSV Import/Export", () => {
       const solutionService = new SolutionService(objStore);
       const engine = createTestTaskFlowEngine(objStore);
       const sseManager = new SseManager();
-      const memStore = new MemStore();
+      const memStore = createManagedMemStore();
       const robotService = new RobotService(objStore, engine, sseManager, memStore);
       engine.setFlowContext({ memStore });
       robotServiceInstances.push(robotService);
@@ -5328,7 +5342,7 @@ describe("Robot CSV Import/Export", () => {
 
     function csvForm(csv: string, fileName = "robots.csv"): FormData {
       const form = new FormData();
-      form.append("file", new File([csv], fileName, { type: "text/csv" }));
+      form.append("file", new Blob([csv], { type: "text/csv" }), fileName);
       return form;
     }
 
@@ -5596,7 +5610,6 @@ describe("SshFileDownloadTask", () => {
 
 describe("SshFileDownloadTask - Flow Integration", () => {
   it("TC-DOWNLOAD-FLOW-001: should create flow with SshFileDownloadTask DAG and complete", async () => {
-    const { engine } = createEngine();
     const registry = new ResolverRegistry();
     registry.register("MockTask1", MockTask1);
     registry.register("MockTask2", MockTask2);
@@ -5891,7 +5904,6 @@ describe("CleanupApp task", () => {
 
 describe("App install - Flow Integration", () => {
   it("TC-APP-008: should execute 2-step install-app DAG and complete", async () => {
-    const { engine } = createEngine();
     const registry = new ResolverRegistry();
     registry.register("TransferAppTask", MockTransferAppTask as unknown as TaskResolverClass);
     registry.register("InstallAppTask", MockInstallAppTask as unknown as TaskResolverClass);
@@ -5953,7 +5965,6 @@ describe("App install - Flow Integration", () => {
       }
     }
 
-    const { engine } = createEngine();
     const registry = new ResolverRegistry();
     registry.register("TransferAppTask", MockTransferAppTask as unknown as TaskResolverClass);
     registry.register("InstallAppTask", FailingMockInstallTask as unknown as TaskResolverClass);
@@ -7297,7 +7308,7 @@ describe("Mock Booster tasks", () => {
 });
 
 describe("Install Booster - Flow Integration", () => {
-  it("TC-BST-008: should execute the transfer/install DAG and complete", async () => {
+  it("TC-BST-008: should execute the transfer/install DAG and complete", async (t) => {
     const registry = new ResolverRegistry();
     registry.register("TransferBoosterTask", MockTransferBoosterTask as unknown as TaskResolverClass);
     registry.register("InstallBoosterTask", MockInstallBoosterTask as unknown as TaskResolverClass);
@@ -7305,6 +7316,7 @@ describe("Install Booster - Flow Integration", () => {
     const objStore = new InMemoryObjectStore() as unknown as import("./services/objectStore.js").ObjectStore;
     const sse = new SpySseManager() as unknown as SseManager;
     const testEngine = new TaskFlowEngine(objStore, sse, registry);
+    t.after(() => testEngine.destroy());
 
     const installDag: FlowSpec = {
       tasks: {
@@ -7485,7 +7497,7 @@ describe("Mock Alpha1.9 Movebase tasks", () => {
 });
 
 describe("Upgrade Alpha1.9 Movebase - Flow Integration", () => {
-  it("TC-A19MB-009: should execute the transfer/upgrade DAG and complete", async () => {
+  it("TC-A19MB-009: should execute the transfer/upgrade DAG and complete", async (t) => {
     const registry = new ResolverRegistry();
     registry.register("TransferAlpha19MovebaseTask", MockTransferAlpha19MovebaseTask as unknown as TaskResolverClass);
     registry.register("UpgradeAlpha19MovebaseTask", MockUpgradeAlpha19MovebaseTask as unknown as TaskResolverClass);
@@ -7493,6 +7505,7 @@ describe("Upgrade Alpha1.9 Movebase - Flow Integration", () => {
     const objStore = new InMemoryObjectStore() as unknown as import("./services/objectStore.js").ObjectStore;
     const sse = new SpySseManager() as unknown as SseManager;
     const testEngine = new TaskFlowEngine(objStore, sse, registry);
+    t.after(() => testEngine.destroy());
 
     const upgradeDag: FlowSpec = {
       tasks: {

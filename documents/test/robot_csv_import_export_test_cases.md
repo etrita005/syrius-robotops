@@ -219,7 +219,7 @@
 
 | 层级 | 命令/范围 | 结果 |
 |---|---|---|
-| Backend CSV 定向 | `npx tsx --test --test-force-exit --test-name-pattern "Robot CSV" src/test.ts` | 31 passed |
+| Backend CSV 定向 | `npm exec -- tsx --test --test-name-pattern "Robot CSV" src/test.ts` | 31 passed |
 | CSV 往返属性检查 | 1000 组确定性随机字段的 `serializeCsv` / `parseCsvRecords` 往返 | 1000 cases passed |
 | Backend 全量 | `npm --workspace backend run test` | 453 passed |
 | Backend 类型检查 | `npx tsc --noEmit -p .` | passed |

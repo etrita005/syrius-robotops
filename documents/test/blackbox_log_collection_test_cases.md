@@ -304,14 +304,15 @@
 
 **测试步骤**：
 1. 进入 Tasks 页，打开 Create Task 模态框，选择 "Collect BlackBox Logs" → Next
-2. 不勾选任何机器人，在 "Device IDs" 多行文本域输入两个 device id（每行一个）
+2. 不勾选任何机器人，在 "Thing IDs" 多行文本域输入两个 Thing ID（每行一个）
 3. Next 可用；在 Params 步骤勾选进程；进入 Confirm 步骤
 4. 点击 Create
 
 **预期结果**：
-- 第 2 步中 "Device IDs" 文本域可见，输入后 Next 按钮可用
-- Confirm 步骤显示 "Manual Device IDs: <id1>, <id2>"
-- 创建后任务列表新增 2 条任务（每个 device id 一条），Robot Aliases 列展示对应 device id
+- 第 2 步中 "Thing IDs" 文本域可见，输入两个值后提示 "2 Thing IDs entered"，Next 按钮可用
+- Confirm 步骤显示 "Manual Thing IDs: <id1>, <id2>"
+- 创建后任务列表新增 2 条任务（每个 Thing ID 一条），Robot Aliases 列展示对应 Thing ID
+- 请求仍通过现有 `deviceId` 字段提交，后端接口不变
 - 任务最终 Success（mock）
 
 ---

@@ -373,7 +373,7 @@ export default function CreateTaskModal({
     const singleHint = mode === "single"
       ? "Select exactly one target robot for this task type."
       : manualDeviceIdEnabled
-        ? "Select one or more target robots and/or enter device ids manually below. At least one target is required."
+        ? "Select one or more target robots and/or enter Thing IDs manually below. At least one target is required."
         : "Select one or more target robots from the current solution. You must select at least one robot to proceed.";
 
     return (
@@ -492,16 +492,16 @@ export default function CreateTaskModal({
           >
             <TextArea
               id="manual-device-ids"
-              labelText="Device IDs"
-              helperText="Optional. Enter one robot device id per line. These targets are collected directly without an SSH query."
-              placeholder={"device-id-1\ndevice-id-2"}
+              labelText="Thing IDs"
+              helperText="Optional. Enter one robot Thing ID per line. These targets are collected directly without an SSH query."
+              placeholder={"thing-id-1\nthing-id-2"}
               rows={4}
               value={manualDeviceIdsText}
               onChange={(e) => setManualDeviceIdsText(e.target.value)}
             />
             {manualDeviceIds.length > 0 && (
               <p style={{ marginTop: "0.5rem", color: textSecondary, fontSize: "0.8125rem" }}>
-                {manualDeviceIds.length} device id{manualDeviceIds.length !== 1 ? "s" : ""} entered
+                {manualDeviceIds.length} Thing ID{manualDeviceIds.length !== 1 ? "s" : ""} entered
               </p>
             )}
           </div>
@@ -732,7 +732,7 @@ export default function CreateTaskModal({
           </div>
           {manualDeviceIds.length > 0 && (
             <div style={{ marginBottom: "0.75rem" }}>
-              <span style={{ color: textSecondary, fontSize: "0.875rem" }}>Manual Device IDs: </span>
+              <span style={{ color: textSecondary, fontSize: "0.875rem" }}>Manual Thing IDs: </span>
               <span style={{ fontWeight: 500, fontSize: "0.875rem" }}>{manualDeviceIds.join(", ")}</span>
             </div>
           )}

@@ -198,7 +198,7 @@ src/package.json package:all
   │     └─ pkg dist/index.js --config pkg.config.json
   │
   ├─ 5. tsx scripts/compress-binaries.ts
-  │     └─ 按配置压缩 release/_raw 中的各平台二进制
+  │     └─ 按配置压缩 release/robotops-studio 中的各平台二进制
   │
   └─ 6. tsx scripts/verify-release.ts
         ├─ release/windows-amd64/robotops-studio.exe
@@ -212,7 +212,7 @@ src/package.json package:all
 
 ### 5.3 pkg 目标配置
 
-当前实现使用 `@yao-pkg/pkg` 6.20.0 与 Node 24 目标。Linux 同时产出 glibc 动态版本和完全静态版本：
+打包 CLI 固定使用兼容主机 Node 18 的 `@yao-pkg/pkg` 6.13.0。现有发布产物自带的 Node 24 目标不变，不要求开发机安装 Node 24。Linux 同时产出 glibc 动态版本和完全静态版本：
 
 ```text
 node24-win-x64
@@ -242,7 +242,7 @@ node24-linuxstatic-x64
       "node24-linux-x64",
       "node24-linuxstatic-x64"
     ],
-    "outputPath": "../../release/_raw"
+    "outputPath": "../../release/robotops-studio"
   }
 }
 ```
@@ -617,6 +617,8 @@ log.error({
 
 3. 进程以非零状态退出。
 4. 不尝试自动递增端口。
+
+该策略只适用于主 HTTP server。robot_visualization 的 SSH 本地转发是由页面会话持有的独立 loopback listener，可按[robot_visualization 设计](robot_visualization_design.md)在默认回环端口冲突后调用 `listen(0)`；它不修改 `server.port`，也不影响主进程启动冲突语义。打包验收需覆盖该 listener 的创建与释放。
 
 ### 9.3 启动成功日志
 

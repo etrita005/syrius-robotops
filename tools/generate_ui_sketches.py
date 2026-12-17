@@ -3,23 +3,26 @@ generate_ui_sketches.py
 Quickly produce PNG wireframe sketches for key RobotOps Studio screens.
 Uses Pillow only; no external UI framework needed.
 
-Run:  python tools/generate_ui_sketches.py
+Run:  python tools/generate_ui_sketches.py [--robot-visualization]
 Output: documents/ui-ux/{module}/*.png
 """
 
 import os
+import sys
 from PIL import Image, ImageDraw, ImageFont
 
 BASE_DIR = os.path.join(os.path.dirname(__file__), "..", "documents", "ui-ux")
 SOL_DIR = os.path.join(BASE_DIR, "solution-management")
 ROBOTS_DIR = os.path.join(SOL_DIR, "robots")
 ROBOT_CSV_DIR = os.path.join(ROBOTS_DIR, "import-export")
+ROBOT_VISUALIZATION_DIR = os.path.join(ROBOTS_DIR, "robot-visualization")
 TASKS_DIR = os.path.join(SOL_DIR, "tasks")
 ARTIFACT_DIR = os.path.join(BASE_DIR, "artifact-management")
 SYSTEM_LOGS_DIR = os.path.join(BASE_DIR, "system-logs")
 os.makedirs(SOL_DIR, exist_ok=True)
 os.makedirs(ROBOTS_DIR, exist_ok=True)
 os.makedirs(ROBOT_CSV_DIR, exist_ok=True)
+os.makedirs(ROBOT_VISUALIZATION_DIR, exist_ok=True)
 os.makedirs(TASKS_DIR, exist_ok=True)
 os.makedirs(ARTIFACT_DIR, exist_ok=True)
 os.makedirs(SYSTEM_LOGS_DIR, exist_ok=True)
@@ -68,6 +71,24 @@ def draw_input(draw, bbox, placeholder="", font=FONT):
     draw.rectangle(bbox, fill="white", outline="#8d8d8d", width=1)
     if placeholder:
         draw.text((x1+8, (y1+y2)//2-6), placeholder, fill="#a8a8a8", font=font)
+
+def draw_icon_button(draw, bbox, icon):
+    x1, y1, x2, y2 = bbox
+    draw.rectangle(bbox, fill="white", outline="#e0e0e0", width=1)
+    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+    color = "#161616"
+    if icon == "power":
+        draw.arc([cx-7, cy-6, cx+7, cy+8], start=135, end=405, fill=color, width=2)
+        draw.line([(cx, cy-9), (cx, cy)], fill=color, width=2)
+    elif icon == "restart":
+        draw.arc([cx-8, cy-8, cx+8, cy+8], start=35, end=330, fill=color, width=2)
+        draw.polygon([(cx+4, cy-10), (cx+11, cy-8), (cx+7, cy-2)], fill=color)
+    elif icon == "diagnostics":
+        draw.line([(cx-11, cy), (cx-6, cy), (cx-3, cy-7), (cx+2, cy+7), (cx+6, cy), (cx+11, cy)], fill=color, width=2)
+    elif icon == "visualization":
+        draw.ellipse([cx-11, cy-6, cx+11, cy+6], outline=color, width=2)
+        draw.ellipse([cx-3, cy-3, cx+3, cy+3], fill=color)
+
 
 def draw_card(draw, bbox, title, desc, tags, corrupted=False):
     x1, y1, x2, y2 = bbox
@@ -257,10 +278,11 @@ def page_robots_grid_view():
         draw.text((cx+12, cy+114), f"{address}  |  {model}", fill="#525252", font=FONT_SM)
         draw.text((cx+12, cy+134), f"SN: {sn}", fill="#525252", font=FONT_SM)
         draw.text((cx+12, cy+154), f"megacosmOS: {osver}", fill="#525252", font=FONT_SM)
-        # Power controls are icon buttons in the application.
-        draw_button(draw, (cx+card_w-222, cy+card_h-34, cx+card_w-154, cy+card_h-8), "Shutdown", font=FONT_SM)
-        draw_button(draw, (cx+card_w-150, cy+card_h-34, cx+card_w-84, cy+card_h-8), "Reboot", font=FONT_SM)
-        draw_button(draw, (cx+card_w-80, cy+card_h-34, cx+card_w-8, cy+card_h-8), "Diagnostics", font=FONT_SM)
+        # Power, diagnostics and visualization controls are icon buttons.
+        draw_icon_button(draw, (cx+card_w-150, cy+card_h-34, cx+card_w-118, cy+card_h-8), "power")
+        draw_icon_button(draw, (cx+card_w-114, cy+card_h-34, cx+card_w-82, cy+card_h-8), "restart")
+        draw_icon_button(draw, (cx+card_w-78, cy+card_h-34, cx+card_w-46, cy+card_h-8), "diagnostics")
+        draw_icon_button(draw, (cx+card_w-42, cy+card_h-34, cx+card_w-10, cy+card_h-8), "visualization")
 
     path = os.path.join(ROBOTS_DIR, "01_grid_view.png")
     img.save(path)
@@ -295,7 +317,7 @@ def page_robots_list_view():
     draw.rectangle([260, y, W-40, y+36], fill="#e0e0e0")
     cols = [
         ("", 268), ("Alias", 298), ("Address", 396), ("Model", 524),
-        ("Robot SN", 604), ("ThingId", 692), ("megacosmOS", 800), ("Actions", 882)
+        ("Robot SN", 604), ("ThingId", 692), ("megacosmOS", 800), ("Actions", 940)
     ]
     for text, cx in cols:
         draw.text((cx, y+8), text, fill="#161616", font=FONT_MD)
@@ -319,12 +341,13 @@ def page_robots_list_view():
         draw.text((604, y+10), sn, fill="#525252", font=FONT_SM)
         draw.text((692, y+10), things, fill="#525252", font=FONT_SM)
         draw.text((800, y+10), osver, fill="#525252", font=FONT_SM)
-        # Power actions: Shutdown / Reboot (icon buttons in the real UI)
-        draw_button(draw, (882, y+6, 946, y+34), "Shutdown", font=FONT_SM)
-        draw_button(draw, (950, y+6, 1000, y+34), "Reboot", font=FONT_SM)
-        draw_button(draw, (1004, y+6, 1060, y+34), "Diag.", font=FONT_SM)
-        draw_button(draw, (1064, y+6, 1106, y+34), "Details", font=FONT_SM)
-        draw_button(draw, (1110, y+6, 1160, y+34), "Delete", bg="#fa4d56", fg="white", font=FONT_SM)
+        # Power, diagnostics and visualization actions are icon buttons.
+        draw_icon_button(draw, (882, y+6, 910, y+34), "power")
+        draw_icon_button(draw, (914, y+6, 942, y+34), "restart")
+        draw_icon_button(draw, (946, y+6, 974, y+34), "diagnostics")
+        draw_icon_button(draw, (978, y+6, 1006, y+34), "visualization")
+        draw_button(draw, (1010, y+6, 1070, y+34), "Details", font=FONT_SM)
+        draw_button(draw, (1074, y+6, 1130, y+34), "Delete", bg="#fa4d56", fg="white", font=FONT_SM)
 
     path = os.path.join(ROBOTS_DIR, "02_list_view.png")
     img.save(path)
@@ -484,6 +507,213 @@ def page_robot_diagnostics_modal():
         for x, text in zip((200, 465, 650, 835), row):
             draw.text((x, y + 10), text, fill="#161616", font=FONT_MD)
     img.save(os.path.join(ROBOTS_DIR, "06_robot_diagnostics.png"))
+
+
+# ---------------------------------------------------------------------------
+# Robots / robot_visualization (full page, not a modal)
+# ---------------------------------------------------------------------------
+def draw_robot_visualization_page(filename, alias, address, ssh_port, things_id, transport, ws_status, local_port=None):
+    W, H = 1440, 960
+    img = Image.new("RGB", (W, H), "#f4f4f4")
+    draw = ImageDraw.Draw(img)
+    draw_common_header(draw, W)
+    draw_active_solution_bar(draw, W)
+    draw_sidebar(draw, H, active_index=0)
+
+    draw.text((244, 108), "Solutions > Customer A - Site Alpha > Robots > robot_visualization", fill="#525252", font=FONT_SM)
+    title = f"robot_visualization · {alias} · {address} · SSH: {ssh_port} · WS: 10081"
+    if things_id:
+        title += f" · ThingId: {things_id}"
+    draw.text((244, 134), title, fill="#161616", font=FONT_LG)
+
+    connected = ws_status == "CONNECTED"
+    tunneled = transport == "SSH tunnel"
+    status_color = "#24a148" if connected else "#525252"
+
+    def readonly_field(x, y, width, label, value):
+        draw.text((x, y), label, fill="#525252", font=FONT_SM)
+        draw.rectangle((x, y+20, x+width, y+50), fill="#f4f4f4", outline="#c6c6c6", width=1)
+        draw.text((x+8, y+28), value, fill="#161616", font=FONT_SM)
+
+    # Left column: connection and layers
+    draw.rectangle((244, 174, 524, 552), fill="white", outline="#e0e0e0", width=1)
+    draw.text((260, 190), "Robot Connection", fill="#161616", font=FONT_MD)
+    readonly_field(260, 216, 248, "Robot IP Address", address)
+    readonly_field(260, 274, 248, "WebSocket Port", "10081")
+    readonly_field(260, 332, 248, "Transport", transport)
+    draw.text((260, 398), "WebSocket status", fill="#525252", font=FONT_SM)
+    draw.ellipse((260, 422, 270, 432), fill=status_color)
+    draw.text((278, 417), ws_status, fill=status_color, font=FONT_MD)
+    if tunneled:
+        draw.text((260, 448), "Tunnel: READY", fill="#24a148", font=FONT_SM)
+        endpoint = f"ws://127.0.0.1:{local_port}"
+    else:
+        draw.text((260, 448), "Tunnel: Not required", fill="#525252", font=FONT_SM)
+        endpoint = f"ws://{address}:10081"
+    draw.text((260, 472), endpoint, fill="#525252", font=FONT_SM)
+    if connected:
+        draw_button(draw, (260, 506, 366, 538), "Connect", bg="#e0e0e0", fg="#a8a8a8")
+        draw_button(draw, (374, 506, 508, 538), "Disconnect", bg="#393939", fg="white")
+    else:
+        draw_button(draw, (260, 506, 366, 538), "Disconnect", bg="#e0e0e0", fg="#a8a8a8")
+        draw_button(draw, (374, 506, 508, 538), "Connect", bg="#0f62fe", fg="white")
+
+    draw.rectangle((244, 568, 524, 914), fill="white", outline="#e0e0e0", width=1)
+    draw.text((260, 584), "Layers", fill="#161616", font=FONT_MD)
+    layers = [("Global Map", "#8d8d8d"), ("Robot Footprint", "#24a148"), ("Laser Point Cloud", "#fa4d56"),
+              ("Global CSpace", "#f1c21b"), ("Global Path", "#0f62fe"), ("Hybrid A* Path", "#8a3ffc"),
+              ("Other Robots", "#0072c3")]
+    for i, (label, color) in enumerate(layers):
+        y = 622 + i*38
+        draw.rectangle((260, y, 274, y+14), fill="white", outline="#525252", width=1)
+        draw.line((263, y+7, 267, y+11, 273, y+3), fill="#0f62fe", width=2)
+        draw.rectangle((284, y+2, 298, y+12), fill=color)
+        draw.text((308, y), label, fill="#161616", font=FONT_SM)
+    draw.text((260, 892), "Layer preferences do not store robot identity.", fill="#8d8d8d", font=FONT_SM)
+
+    # Center column: stage, main view and imagery
+    draw.rectangle((540, 174, 1100, 222), fill="white", outline="#e0e0e0", width=1)
+    draw.text((556, 186), "Live operations", fill="#161616", font=FONT_MD)
+    draw.text((556, 204), f"2D  ·  {alias}  ·  Read only", fill="#525252", font=FONT_SM)
+    draw.text((1004, 188), "Inspector", fill="#0f62fe", font=FONT_SM)
+
+    draw.rectangle((540, 238, 1100, 746), fill="white", outline="#e0e0e0", width=1)
+    draw.rectangle((541, 239, 1099, 282), fill="#f4f4f4")
+    tools = [("Fit", 548, 586), ("Robot", 590, 642), ("Follow", 646, 700), ("+", 704, 728), ("-", 732, 756),
+             ("L", 760, 806), ("R", 810, 856), ("Grid", 860, 902), ("Axes", 906, 948),
+             ("Measure", 952, 1010), ("Screenshot", 1014, 1092)]
+    for label, x1, x2 in tools:
+        draw_button(draw, (x1, 246, x2, 274), label, font=FONT_SM)
+
+    draw.rectangle((541, 283, 1099, 745), fill="#f8f9fa")
+    for x in range(565, 1090, 42):
+        draw.line((x, 283, x, 745), fill="#e0e0e0", width=1)
+    for y in range(307, 745, 42):
+        draw.line((541, y, 1099, y), fill="#e0e0e0", width=1)
+    draw.line((820, 283, 820, 745), fill="#a8a8a8", width=2)
+    draw.line((541, 514, 1099, 514), fill="#a8a8a8", width=2)
+
+    if connected:
+        global_path = [(580, 690), (620, 650), (660, 610), (730, 590), (760, 540), (850, 480), (920, 380), (1040, 340)]
+        draw.line(global_path, fill="#0f62fe", width=5, joint="curve")
+        local_path = [(820, 616), (850, 565), (850, 480), (900, 430)]
+        draw.line(local_path, fill="#8a3ffc", width=3)
+        draw.ellipse((1032, 332, 1048, 348), outline="#0f62fe", width=3)
+        robot = [(820, 590), (792, 646), (848, 646)]
+        draw.polygon(robot, fill="#24a148", outline="#161616")
+        draw.line((820, 618, 820, 574), fill="#161616", width=3)
+        for dx, dy in [(-130, -80), (-90, -130), (-35, -150), (35, -150), (90, -130), (130, -80)]:
+            draw.line((820, 618, 820+dx, 618+dy), fill="#fa4d56", width=1)
+            draw.ellipse((816+dx, 614+dy, 824+dx, 622+dy), fill="#fa4d56")
+        draw.text((858, 642), "AGV pose", fill="#161616", font=FONT_SM)
+        draw.text((556, 300), "Global Map / Laser / Hybrid A* Path", fill="#525252", font=FONT_SM)
+    else:
+        draw.text((650, 466), "No robot data", fill="#525252", font=FONT_LG)
+        draw.text((612, 496), "Connect to resume visualization.", fill="#525252", font=FONT_MD)
+        draw.text((612, 522), "The SSH tunnel remains ready.", fill="#525252", font=FONT_SM)
+    draw.text((556, 716), "0      1 m      2 m", fill="#525252", font=FONT_SM)
+
+    draw.rectangle((540, 762, 1100, 914), fill="white", outline="#e0e0e0", width=1)
+    draw.text((556, 778), "Images", fill="#161616", font=FONT_MD)
+    draw.text((944, 780), "Off by default", fill="#525252", font=FONT_SM)
+    for i, label in enumerate(("Camera", "Top camera", "Depth image")):
+        x = 556 + i*178
+        draw.rectangle((x, 810, x+162, 894), fill="#f4f4f4", outline="#c6c6c6", width=1)
+        draw.text((x+12, 824), label, fill="#161616", font=FONT_SM)
+        draw.text((x+12, 860), "OFF", fill="#8d8d8d", font=FONT_MD)
+
+    # Right column: inspector panels
+    draw.rectangle((1116, 174, 1396, 914), fill="white", outline="#e0e0e0", width=1)
+    draw.text((1132, 190), "Inspector", fill="#161616", font=FONT_MD)
+    draw.line((1132, 216, 1380, 216), fill="#e0e0e0", width=1)
+    draw.text((1132, 232), "Robot State", fill="#161616", font=FONT_MD)
+    state_rows = [("Pose", "1.20, 2.40, 0.10" if connected else "—"),
+                  ("Motion", "NAVIGATING" if connected else "—"),
+                  ("Sample age", "0.05 s" if connected else "—")]
+    for i, (label, value) in enumerate(state_rows):
+        y = 264 + i*26
+        draw.text((1132, y), label, fill="#525252", font=FONT_SM)
+        draw.text((1240, y), value, fill="#161616", font=FONT_SM)
+    draw.line((1132, 350, 1380, 350), fill="#e0e0e0", width=1)
+    draw.text((1132, 368), "Path Properties", fill="#161616", font=FONT_MD)
+    draw.text((1132, 402), "Global: 128 poses" if connected else "Global: —", fill="#525252", font=FONT_SM)
+    draw.text((1132, 430), "Hybrid A*: 42 poses" if connected else "Hybrid A*: —", fill="#525252", font=FONT_SM)
+    draw.line((1132, 462, 1380, 462), fill="#e0e0e0", width=1)
+    draw.text((1132, 480), "Sensors / Other Robots", fill="#161616", font=FONT_MD)
+    draw.text((1132, 514), "IMU: Ready" if connected else "IMU: —", fill="#525252", font=FONT_SM)
+    draw.text((1132, 542), "Wheel: Ready" if connected else "Wheel: —", fill="#525252", font=FONT_SM)
+    draw.text((1132, 570), "Shadow robots: 1" if connected else "Shadow robots: —", fill="#525252", font=FONT_SM)
+    draw.line((1132, 604, 1380, 604), fill="#e0e0e0", width=1)
+    draw.text((1132, 622), "Topics / Stats", fill="#161616", font=FONT_MD)
+    topics = [("nav_global_map", "2.0 Hz"), ("slam_pose", "20.0 Hz"), ("nav_laser_point_cloud", "10.0 Hz")]
+    for i, (topic, rate) in enumerate(topics):
+        y = 656 + i*32
+        draw.text((1132, y), topic, fill="#525252", font=FONT_SM)
+        draw.text((1322, y), rate if connected else "—", fill="#161616", font=FONT_SM)
+    draw.line((1132, 758, 1380, 758), fill="#e0e0e0", width=1)
+    draw.text((1132, 778), "Map / Mapping Markers", fill="#161616", font=FONT_MD)
+    draw.text((1132, 812), "Pivot: 2" if connected else "Pivot: —", fill="#525252", font=FONT_SM)
+    draw.text((1132, 850), "Read only: subscribe / unsubscribe", fill="#525252", font=FONT_SM)
+    draw.text((1132, 880), "No robot control commands.", fill="#525252", font=FONT_SM)
+
+    path = os.path.join(ROBOT_VISUALIZATION_DIR, filename)
+    img.save(path)
+    print(f"Saved {os.path.relpath(path, BASE_DIR)}")
+
+
+def page_robot_visualization_direct_connected():
+    draw_robot_visualization_page(
+        "01_direct_connected.png", "AGV-01", "192.168.1.101", 22,
+        "M000000000001", "Direct", "CONNECTED"
+    )
+
+
+def page_robot_visualization_tunnel_connected():
+    draw_robot_visualization_page(
+        "02_tunnel_connected.png", "AGV-02", "192.168.1.102", 10053,
+        "M000000000002", "SSH tunnel", "CONNECTED", local_port=10081
+    )
+
+
+def page_robot_visualization_tunnel_disconnected():
+    draw_robot_visualization_page(
+        "03_tunnel_disconnected.png", "AGV-02", "192.168.1.102", 10053,
+        None, "SSH tunnel", "IDLE", local_port=49152
+    )
+
+
+def page_robot_visualization_mobile():
+    width, height = 320, 568
+    img = Image.new("RGB", (width, height), "#f4f4f4")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, width, 47), fill="#161616")
+    draw.text((12, 14), "RobotOps Studio", fill="white", font=FONT_MD)
+    draw.text((12, 61), "Site Alpha", fill="#161616", font=FONT_MD)
+    draw_button(draw, (242, 53, 308, 84), "Switch", font=FONT_SM)
+    draw_button(draw, (12, 91, 156, 127), "Robots", bg="#e0e0e0", font=FONT_SM)
+    draw_button(draw, (164, 91, 308, 127), "Tasks", bg="white", font=FONT_SM)
+    draw.rectangle((0, 132, width, 254), fill="white")
+    draw.text((12, 142), "robot_visualization / AGV-02", fill="#161616", font=FONT_MD)
+    draw.text((12, 167), "192.168.1.102 / SSH: 10053 / WS: 10081", fill="#525252", font=FONT_SM)
+    draw.text((12, 188), "ThingId: M000000000002", fill="#525252", font=FONT_SM)
+    draw_button(draw, (12, 208, 96, 251), "Panels", bg="#e8e8e8", font=FONT_SM)
+    draw_button(draw, (104, 208, 240, 251), "Back to Robots", bg="#e8e8e8", font=FONT_SM)
+    draw.text((12, 272), "Live operations", fill="#161616", font=FONT_MD)
+    draw.text((213, 274), "Read only", fill="#525252", font=FONT_SM)
+    draw.rectangle((12, 304, 308, 548), fill="white", outline="#c6c6c6")
+    for index, label in enumerate(("Fit", "Robot", "Follow", "Layers")):
+        x = 18 + index * 72
+        draw_button(draw, (x, 311, x + 63, 342), label, font=FONT_SM)
+    for x in range(24, 306, 20):
+        draw.line((x, 351, x, 520), fill="#e0e0e0")
+    for y in range(351, 520, 20):
+        draw.line((18, y, 302, y), fill="#e0e0e0")
+    draw.line(((64, 493), (135, 461), (161, 423), (245, 391)), fill="#0f62fe", width=3)
+    draw.polygon(((161, 412), (149, 434), (173, 434)), fill="#24a148")
+    draw.text((20, 529), "SSH tunnel ready / WebSocket connected", fill="#525252", font=FONT_SM)
+    path = os.path.join(ROBOT_VISUALIZATION_DIR, "04_mobile_connected.png")
+    img.save(path)
+    print(f"Saved {os.path.relpath(path, BASE_DIR)}")
 
 
 def page_robot_power_confirm_modal():
@@ -2575,6 +2805,15 @@ def page_blackbox_result_details():
 # Main
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--robot-visualization"]:
+        page_robots_grid_view()
+        page_robots_list_view()
+        page_robot_visualization_direct_connected()
+        page_robot_visualization_tunnel_connected()
+        page_robot_visualization_tunnel_disconnected()
+        page_robot_visualization_mobile()
+        raise SystemExit(0)
+
     # Solution Management
     page_solution_selector()
     page_create_solution()
@@ -2592,6 +2831,10 @@ if __name__ == "__main__":
     page_robot_detail_modal()
     page_robot_power_confirm_modal()
     page_robot_diagnostics_modal()
+    page_robot_visualization_direct_connected()
+    page_robot_visualization_tunnel_connected()
+    page_robot_visualization_tunnel_disconnected()
+    page_robot_visualization_mobile()
     page_robot_csv_actions()
     page_robot_csv_import_select()
     page_robot_csv_import_result()

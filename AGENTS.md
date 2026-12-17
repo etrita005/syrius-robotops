@@ -37,7 +37,7 @@ RobotOps Studio (Robot Commissioning & Operations Studio) is a field robot manag
 
 ### Backend
 
-- **Runtime**: Node.js (ES6 + TypeScript)
+- **Runtime**: Node.js 18 (ES6 + TypeScript) for source builds and tests
 - **Framework**: Express.js or similar (actually Hono)
 - **Logging**: Pino (structured JSON logging, pino-pretty in development)
 - **Architecture**: REST API service
@@ -75,7 +75,7 @@ syrius-robotops/
 - Development with watch: `cd src/backend && npx tsx watch src/index.ts`
 - Mock mode: `cd src/backend && npx tsx src/index.ts --mock`
 - Unit/integration tests: `npm --workspace backend run test`
-  - The script runs as `npx tsx --test --test-force-exit src/test.ts`. `--test-force-exit` is required because the pino worker transport (created at module load in `src/logger/index.ts`) holds permanent handles; without it the process never exits after the suite finishes. Run a subset: `cd src/backend && npx tsx --test --test-name-pattern "SSE" --test-force-exit src/test.ts`
+  - Tests close their timers and fixtures and exit normally on Node.js 18. Run a subset: `cd src/backend && npm exec -- tsx --test --test-name-pattern "SSE" src/test.ts`.
 
 ### Frontend
 

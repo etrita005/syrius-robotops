@@ -1291,11 +1291,11 @@ export const TASK_REGISTRY: TaskRegistry = {
       type: "collect-blackbox-logs",
       name: "Collect BlackBox Logs",
       description:
-        "Trigger BlackBox log collection for selected robots or manually entered device ids and obtain the S3 download link.",
+        "Trigger BlackBox log collection for selected robots or manually entered Thing IDs and obtain the S3 download link.",
       robotSelection: {
         mode: "multiple",
         description:
-          "Select one or more target robots (their ThingId is read over SSH), and/or enter robot device ids manually (used directly without SSH).",
+          "Select one or more target robots (their Thing ID is read over SSH), and/or enter robot Thing IDs manually (used directly without SSH).",
       },
       manualDeviceIdInput: true,
       dag: COLLECT_BLACKBOX_LOGS_DAG,

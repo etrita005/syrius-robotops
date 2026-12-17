@@ -1,4 +1,4 @@
-import { get, post, del } from "./client.js";
+import { get, post, del, put } from "./client.js";
 import {
   subscribeMemStoreKey as subscribeSharedMemStoreKey,
   type MemStoreSseEventData,
@@ -28,12 +28,12 @@ export async function fetchRobotsInfo(solutionId: string): Promise<RobotWithBasi
   return get<RobotWithBasicInfoResponse[]>(`/solutions/${solutionId}/robots/info`);
 }
 
-export async function fetchRobotInfo(solutionId: string, robotId: string): Promise<RobotWithBasicInfoResponse> {
-  return get<RobotWithBasicInfoResponse>(`/solutions/${solutionId}/robots/info/${robotId}`);
+export async function fetchRobotInfo(solutionId: string, robotId: string, signal?: AbortSignal): Promise<RobotWithBasicInfoResponse> {
+  return get<RobotWithBasicInfoResponse>(`/solutions/${solutionId}/robots/info/${robotId}`, { signal, cache: "no-store" });
 }
 
-export async function getRobot(solutionId: string, robotId: string): Promise<StoredRobotData> {
-  return get<StoredRobotData>(`/solutions/${solutionId}/robots/${robotId}`);
+export async function getRobot(solutionId: string, robotId: string, signal?: AbortSignal): Promise<StoredRobotData> {
+  return get<StoredRobotData>(`/solutions/${solutionId}/robots/${robotId}`, { signal, cache: "no-store" });
 }
 
 export async function createRobot(solutionId: string, input: CreateRobotInput): Promise<StoredRobotData> {
@@ -45,7 +45,6 @@ export async function updateRobot(
   robotId: string,
   patch: Partial<Pick<StoredRobotData, "alias" | "address" | "port">>
 ): Promise<StoredRobotData> {
-  const { put } = await import("./client.js");
   return put<StoredRobotData>(`/solutions/${solutionId}/robots/${robotId}`, patch);
 }
 
@@ -140,9 +139,10 @@ export async function queryMemStoreCaches(properties?: Record<string, unknown>):
 
 export function subscribeMemStoreKey(
   key: string,
-  onData: (data: MemStoreSseEventData) => void
+  onData: (data: MemStoreSseEventData) => void,
+  onOpen?: () => void,
 ): () => void {
-  return subscribeSharedMemStoreKey(key, onData);
+  return subscribeSharedMemStoreKey(key, onData, onOpen);
 }
 
 export interface RobotCsvImportedRow {

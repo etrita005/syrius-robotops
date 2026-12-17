@@ -569,6 +569,12 @@ TaskFlowEngine 持久化的 `user` 类型任务（Flow）数据 Schema：
 - 成功结果在 `SshCommandTask` 结果基础上追加 `thresholds`（回读的四个值）与 `verified: true`；DAG 预期结果变量为 `thresholds_set`。
 - 任务执行记录保留在 Tasks 子界面，可由用户查看状态与结果。
 
+**FR-SOL-021c**：系统应提供从当前机器人进入 `robot_visualization` 独立页面的入口。
+
+- 网格与列表操作区均提供相邻的 Diagnostics 和 robot_visualization 图标按钮；Diagnostics 保持现有浮窗行为。
+- 可视化页面自动带入当前机器人并连接；SSH 22 端口直接连接，非 22 端口由后端建立随页面会话关闭的 SSH 隧道。
+- 保留手动 Disconnect / Connect，取消 Saved Robots 和机器人身份持久化；详细功能、安全与生命周期要求见[robot_visualization 需求](robot_visualization_requirements.md)。
+
 **FR-SOL-022**：系统应支持编辑机器人别名和地址。
 
 - 用户在列表中可直接编辑 `alias` 字段（内联编辑或弹窗编辑）。
@@ -862,7 +868,9 @@ graph LR
 
 **UI-ROB-012**：确认对话框提交后，主按钮进入禁用/加载状态直至请求返回；成功时以成功提示告知（如 "Shutdown command sent"），失败时以不自动消失的错误提示展示失败原因。
 
-**UI-ROB-013**：机器人列表和卡片在电源按钮旁提供 `Diagnostics` 按钮。浮窗标题显示机器人名称（别名）、IP 或主机名，以及有值时的 `ThingId`，详见[机器人诊断需求](robot_diagnostics_requirements.md)。界面文案全部使用英文；既有 API 字段 `thingsId` 不变。
+**UI-ROB-013**：机器人列表和卡片在电源按钮旁提供 `Diagnostics` 图标按钮（而非文字按钮），具有 tooltip 和可访问名称。点击后浮窗标题显示机器人名称（别名）、IP 或主机名，以及有值时的 `ThingId`，详见[机器人诊断需求](robot_diagnostics_requirements.md)。界面文案全部使用英文；既有 API 字段 `thingsId` 不变。
+
+**UI-ROB-014**：Diagnostics 旁提供 `Open robot visualization` 图标按钮，点击打开当前 Solution 内指定机器人的独立可视化页面（功能名仍为 `robot_visualization`），不使用浮窗。页面标题显示 `robot_visualization`、机器人名称、地址、SSH/WS 端口和有值时的 `ThingId`；取消 Saved Robots。完整布局与状态见[robot_visualization UI/UX 规格](../ui-ux/solution-management/robots/robot-visualization/ui_ux_spec.md)。
 
 **UI-TASK-001**：打开解决方案后，左侧导航栏的 "Tasks" 入口点击进入 Tasks 子界面。
 
@@ -880,14 +888,14 @@ graph LR
   - 若 `mode === "multiple"`：展示当前解决方案下的机器人列表（带复选框），支持搜索，至少选择一个机器人；列表头部提供 "Select All" 复选框，可一键全选/取消全选当前过滤后的所有机器人。
   - 若 `mode === "single"`：展示当前解决方案下的机器人列表（带单选按钮），支持搜索，必须且只能选择一台机器人；不提供 "Select All"。
   - 机器人列表默认按后端返回顺序展示（不排序），列表上方提供排序按钮，点击可在 不排序 → 按 `alias` 升序 → 按 `alias` 降序 → 不排序 之间循环（自然数序、大小写不敏感）。
-  - 若任务类型声明 `manualDeviceIdInput: true`（如 Collect BlackBox Logs）：在机器人列表下方额外展示 "Device IDs" 多行文本域，允许逐行手动输入机器人 device id（每行一个，自动去重、去空白）。手动 device id 与勾选的机器人**可并存**，二者合计至少提供一个目标方可进入下一步；手动 device id 直接用于后续流程，不发起 SSH 查询。
+  - 若任务类型声明 `manualDeviceIdInput: true`（如 Collect BlackBox Logs）：界面在机器人列表下方额外展示 "Thing IDs" 多行文本域，允许逐行手动输入机器人 Thing ID（每行一个，自动去重、去空白）。手动 Thing ID 与勾选的机器人**可并存**，二者合计至少提供一个目标方可进入下一步；值直接用于后续流程，不发起 SSH 查询。界面文案不改变内部 `manualDeviceIdInput` / `deviceId` 字段和后端接口。
 - Step 3 — 配置参数：根据所选任务类型的 `params` 定义**动态渲染**对应的参数输入界面。参数表单不可硬编码，必须由任务类型定义驱动。当前支持的参数控件：
   - `artifact`：内嵌 Artifact 选择器列表（搜索 + 单选）。
   - `text`：文本输入框。
   - `number`：数字输入框。
   - `select`：下拉选择框（选项来自 `params[key].options`）。
   - 未来新增任务类型或参数类型时，Step 3 应通过解析 Task Registry 自动渲染，无需修改前端组件代码。
-- Step 4 — 确认并创建：展示摘要（任务类型、目标机器人、手动输入的 Device IDs、参数），提供 "Create" 和 "Back" 按钮。
+- Step 4 — 确认并创建：展示摘要（任务类型、目标机器人、手动输入的 Thing IDs、参数），提供 "Create" 和 "Back" 按钮。
 
 **UI-TASK-005a**：选择 "Set Charging Thresholds" 任务类型时，Step 3（配置参数）渲染 4 个数字输入框（`Threshold 1` ~ `Threshold 4`，分别对应 Request Charging / Battery Too Low / Charging Sufficient / Fully Charged，并附简短说明）。四个参数均为必填，取值 0~100 的整数，且需严格递增满足 `T2 < T1 < T3 < T4`（任意两个阈值不得相等）。校验实时进行：任一条件不满足时，在表单下方展示错误提示（`data-testid="threshold-validation-error"`，顺序/相等错误文案为 "Thresholds must satisfy T2 < T1 < T3 < T4 (no equal values)."），并将 "Next" 按钮置为禁用态；全部合法后错误消失、Next 可用。
 

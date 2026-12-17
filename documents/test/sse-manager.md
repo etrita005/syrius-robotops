@@ -638,11 +638,11 @@ npm install
 npm test
 ```
 
-`npm test` runs `npx tsx --test --test-force-exit src/test.ts`. `--test-force-exit` is required because the pino worker transport (created at module load in `src/logger/index.ts`) holds permanent pipe handles; without it the process never exits after the suite finishes. Run a subset with `--test-name-pattern`:
+`npm test` runs the Node.js 18 test runner and cleans up test-owned resources. Run a subset with `--test-name-pattern`:
 
 ```bash
 cd src/backend
-npx tsx --test --test-name-pattern "SSE" --test-force-exit src/test.ts
+npm exec -- tsx --test --test-name-pattern "SSE" src/test.ts
 ```
 
 All new test cases are added to the existing `src/backend/src/test.ts` file, following the existing test organization patterns.

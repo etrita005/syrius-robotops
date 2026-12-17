@@ -250,6 +250,8 @@ http://127.0.0.1:<端口>
 - 启动失败时应输出明确错误，提示用户修改同目录 `config.json` 中的端口后重启。
 - 程序不得在端口冲突时自动递增或随机选择其他端口。
 
+本条目只约束 RobotOps 主 HTTP 服务的 `server.host` / `server.port`。robot_visualization 按页面会话创建的短生命周期 SSH 本地转发 listener 不属于主 HTTP 服务；其回环地址与动态端口策略见 [robot_visualization 需求](robot_visualization_requirements.md)，不得因此改变主服务端口或向局域网暴露转发服务。
+
 ---
 
 ## 8. 外置配置需求

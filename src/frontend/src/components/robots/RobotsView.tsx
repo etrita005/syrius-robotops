@@ -14,7 +14,17 @@ import {
   Breadcrumb,
   BreadcrumbItem,
 } from "@carbon/react";
-import { Grid, List, SortAscending, SortDescending, ArrowsVertical, Power, Restart } from "@carbon/react/icons";
+import {
+  Activity,
+  ArrowsVertical,
+  Grid,
+  List,
+  Power,
+  Restart,
+  SortAscending,
+  SortDescending,
+  View,
+} from "@carbon/react/icons";
 import { useRobots } from "../../hooks/useRobots.js";
 import { RobotDefinition, formatAddressDisplay, formatInfoValue } from "../../types/robot.js";
 import {
@@ -35,6 +45,7 @@ import { useToast } from "../../hooks/useToast.js";
 interface RobotsViewProps {
   solutionId: string;
   onBackToSolutions?: () => void;
+  onOpenVisualization?: (robotId: string) => void;
 }
 
 type ViewMode = "grid" | "list";
@@ -61,7 +72,7 @@ function storeViewMode(mode: ViewMode) {
   }
 }
 
-export default function RobotsView({ solutionId, onBackToSolutions }: RobotsViewProps) {
+export default function RobotsView({ solutionId, onBackToSolutions, onOpenVisualization }: RobotsViewProps) {
   const { activeMeta } = useActiveSolution();
   const {
     robots,
@@ -99,10 +110,35 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
     : undefined;
 
   const diagnosticsButton = (robot: RobotDefinition) => (
-    <Button kind="ghost" size="sm" onClick={(event) => {
-      event.stopPropagation();
-      setDiagnosticsTarget({ solutionId, robotId: robot.id });
-    }}>Diagnostics</Button>
+    <Button
+      kind="ghost"
+      size="sm"
+      hasIconOnly
+      renderIcon={Activity}
+      iconDescription="Diagnostics"
+      tooltipPosition="top"
+      data-testid={`robot-diagnostics-button-${robot.id}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        setDiagnosticsTarget({ solutionId, robotId: robot.id });
+      }}
+    />
+  );
+
+  const visualizationButton = (robot: RobotDefinition) => (
+    <Button
+      kind="ghost"
+      size="sm"
+      hasIconOnly
+      renderIcon={View}
+      iconDescription="Open robot visualization"
+      tooltipPosition="top"
+      data-testid={`robot-visualization-button-${robot.id}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpenVisualization?.(robot.id);
+      }}
+    />
   );
 
   const bgCard = useThemeColor("white", "#262626");
@@ -413,6 +449,7 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
                 }}
               />
               {diagnosticsButton(robot)}
+              {visualizationButton(robot)}
             </div>
           </div>
         ))}
@@ -517,6 +554,7 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
             onClick={() => openPowerConfirm(r, "reboot")}
           />
           {diagnosticsButton(r)}
+          {visualizationButton(r)}
           <Button kind="ghost" size="sm" onClick={() => openDetail(r)}>
             Details
           </Button>
@@ -704,9 +742,9 @@ export default function RobotsView({ solutionId, onBackToSolutions }: RobotsView
                 onChange={(e) => setSearch(e.target.value)}
                 style={{ minWidth: "280px" }}
               />
-              <Button onClick={() => setAddOpen(true)}>Add Robot</Button>
+              <Button size="sm" onClick={() => setAddOpen(true)}>Add Robot</Button>
               {selectedIds.size > 0 && (
-                <Button kind="danger" onClick={() => setBatchDeleteOpen(true)}>
+                <Button kind="danger" size="sm" onClick={() => setBatchDeleteOpen(true)}>
                   Batch Delete ({selectedIds.size})
                 </Button>
               )}

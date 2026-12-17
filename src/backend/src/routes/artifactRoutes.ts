@@ -9,7 +9,7 @@ export function createArtifactRoutes(artifactService: ArtifactService): Hono {
   router.post("/upload-file", async (c) => {
     const body = await c.req.parseBody();
     const file = body["file"];
-    if (!file || !(file instanceof File)) {
+    if (!file || typeof file === "string" || Array.isArray(file)) {
       return c.json({ error: "INVALID_INPUT", message: "file is required as multipart form-data." }, 400);
     }
     const tagsRaw = body["tags"];

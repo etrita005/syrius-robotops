@@ -5,6 +5,7 @@ const API_TARGET = process.env.VITE_API_TARGET ?? "http://localhost:30001";
 
 export default defineConfig({
   plugins: [react()],
+  css: { preprocessorOptions: { scss: { api: "modern" } } },
   server: {
     port: 5173,
     headers: {
@@ -13,7 +14,7 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: API_TARGET,
-        changeOrigin: true,
+        changeOrigin: false,
       },
     },
   },
