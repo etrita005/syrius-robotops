@@ -1,7 +1,7 @@
 import { access, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isAbsolute, join } from "node:path";
+import { resolveBackendPath } from "./backendPaths.js";
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error" | "fatal";
 
@@ -67,7 +67,7 @@ export function isPkgRuntime(): boolean {
 
 export function resolveRuntimePaths(): RuntimePaths {
   const executableDir = isPkgRuntime() ? join(process.execPath, "..") : process.cwd();
-  const staticRoot = join(dirname(fileURLToPath(import.meta.url)), "../../dist-static/");
+  const staticRoot = resolveBackendPath("dist-static");
   return {
     executableDir,
     configPath: join(executableDir, "config.json"),

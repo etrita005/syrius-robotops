@@ -1,6 +1,6 @@
 import type { LayerConfig, LayerDefinition, TopicDefinition } from "../types/visualization";
 
-export const MAX_MAP_CELLS = 16 * 1024 * 1024;
+export const MAX_MAP_CELLS = 32 * 1024 * 1024;
 export const MAX_PATH_POSES = 200_000;
 export const MAX_MEDIA_BYTES = 64 * 1024 * 1024;
 export const MAX_POINTS_PER_FRAME = 200_000;
@@ -277,13 +277,13 @@ export function selectedLaserTopic(value: unknown): string {
 
 export const LAYER_DEFINITIONS: LayerDefinition[] = [
   { id: "global_map", label: "Global Map", group: "map", defaultVisible: true, defaultColor: "#d0d0d0", topics: ["nav_global_map"], scene: true },
-  { id: "realtime_map", label: "Realtime Map", group: "map", defaultVisible: true, defaultColor: "#80a0ff", topics: ["nav_realtime_map"], scene: true },
+  { id: "realtime_map", label: "Realtime Map", group: "map", defaultVisible: false, defaultColor: "#80a0ff", topics: ["nav_realtime_map"], scene: true },
   { id: "context_map", label: "Context Map", group: "map", defaultVisible: false, defaultColor: "#9a86ff", topics: ["nav_context_map"], scene: true },
   { id: "depth_map", label: "Depth Map", group: "map", defaultVisible: false, defaultColor: "#42d6c8", topics: ["nav_depth_map"], scene: true },
   { id: "shadow_map", label: "Shadow Map", group: "map", defaultVisible: false, defaultColor: "#e08cff", topics: ["nav_shadow_map"], scene: true },
   { id: "linear_laser_map", label: "Line Laser Map", group: "map", defaultVisible: false, defaultColor: "#f2b35d", topics: ["nav_linear_laser_map"], scene: true },
-  { id: "global_cspace", label: "Global CSpace", group: "map", defaultVisible: true, defaultColor: "#e25757", topics: ["nav_global_cspace"], scene: true },
-  { id: "local_cspace", label: "Local CSpace", group: "map", defaultVisible: true, defaultColor: "#ff8c42", topics: ["nav_local_cspace"], scene: true },
+  { id: "global_cspace", label: "Global CSpace", group: "map", defaultVisible: false, defaultColor: "#e25757", topics: ["nav_global_cspace"], scene: true },
+  { id: "local_cspace", label: "Local CSpace", group: "map", defaultVisible: false, defaultColor: "#ff8c42", topics: ["nav_local_cspace"], scene: true },
   { id: "preview_local", label: "Local Map Preview", group: "map", defaultVisible: false, defaultColor: "#b8b8b8", topics: ["slam_v2_local_map"], scene: true },
   { id: "preview_global", label: "Global Map Preview", group: "map", defaultVisible: false, defaultColor: "#b8b8b8", topics: ["slam_v2_global_map"], scene: true },
   { id: "robot", label: "Robot Pose / Shape", group: "robot", defaultVisible: true, defaultColor: "#24a148", topics: ["slam_pose", "nav_robot_shape"], scene: true },

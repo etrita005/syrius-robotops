@@ -56,4 +56,22 @@ describe("[TC-MAP-001] GridMap2D decoding", () => {
     expect(() => decodeGridMap({ ...fixture, data: [0, 0, 0, 0, 0, 300] })).toThrow();
     expect(() => decodeGridMap({ ...fixture, width: 10_000_000, height: 10_000 })).toThrow();
   });
+
+  it("decodes the 5171x4613 compressed map published by robot 10.10.20.34", () => {
+    const width = 5171;
+    const height = 4613;
+    const raw = new Uint8Array(width * height);
+    raw[0] = 125;
+    raw[raw.length - 1] = 255;
+    const compressed = zlibSync(raw);
+    const map = decodeGridMap(
+      { ...fixture, width, height, resolution: 0.02, origin: [-55.36, -22.6], data: Array.from(compressed) },
+      123,
+      { compressed: true },
+    );
+    expect(map.width).toBe(width);
+    expect(map.height).toBe(height);
+    expect(gridCellAt(map, 0, 0)).toBe(125);
+    expect(gridCellAt(map, width - 1, height - 1)).toBe(-1);
+  });
 });

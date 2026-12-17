@@ -131,7 +131,7 @@ export default function RobotsView({ solutionId, onBackToSolutions, onOpenVisual
       size="sm"
       hasIconOnly
       renderIcon={View}
-      iconDescription="Open robot_visualization"
+      iconDescription="Open robot visualization"
       tooltipPosition="top"
       data-testid={`robot-visualization-button-${robot.id}`}
       onClick={(event) => {
@@ -742,9 +742,9 @@ export default function RobotsView({ solutionId, onBackToSolutions, onOpenVisual
                 onChange={(e) => setSearch(e.target.value)}
                 style={{ minWidth: "280px" }}
               />
-              <Button onClick={() => setAddOpen(true)}>Add Robot</Button>
+              <Button size="sm" onClick={() => setAddOpen(true)}>Add Robot</Button>
               {selectedIds.size > 0 && (
-                <Button kind="danger" onClick={() => setBatchDeleteOpen(true)}>
+                <Button kind="danger" size="sm" onClick={() => setBatchDeleteOpen(true)}>
                   Batch Delete ({selectedIds.size})
                 </Button>
               )}

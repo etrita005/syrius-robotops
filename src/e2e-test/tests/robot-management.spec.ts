@@ -153,7 +153,9 @@ test.describe("Robot Management", () => {
     await openSolutionInWorkspace(appPage, "Robot Test Solution");
     await clickSidebarTab(appPage, "Robots");
 
-    await appPage.getByRole("button", { name: "Add Robot" }).click();
+    const addRobotButton = appPage.getByRole("button", { name: "Add Robot" });
+    await expect(addRobotButton).toHaveClass(/cds--btn--sm/);
+    await addRobotButton.click();
 
     const modal = appPage.getByRole("dialog", { name: "Add Robot" });
     await expect(modal).toBeVisible();

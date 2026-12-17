@@ -30,6 +30,7 @@
 
 - 标题 `Robots` 左侧对齐；CSV 操作在右侧按 Download Template → Import CSV → Export CSV 排列。
 - Import CSV 使用 primary 或 secondary 强调；Export CSV 使用 tertiary/secondary，避免与 Add Robot 的主操作竞争。
+- 机器人工具栏中的 `Add Robot`、`Batch Delete`、`Sort` 和 Grid/List 操作按钮统一使用 Carbon `size="sm"`（32px），保持同一行高度一致。
 - 窄屏下按钮可换行，不能挤压搜索框或覆盖 Grid/List 控件。
 - 请求中只禁用对应操作；导入请求中 Import 按钮禁用并显示加载状态。
 

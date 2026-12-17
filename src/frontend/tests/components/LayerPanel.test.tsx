@@ -38,7 +38,10 @@ describe("[TC-UI-001 / TC-ARCH-003] Layer panel", () => {
     );
 
     expect(screen.getByText("Maps & CSpace")).toBeInTheDocument();
-    expect(screen.getByText("4/10")).toBeInTheDocument();
+    expect(screen.getByText("1/10")).toBeInTheDocument();
+    expect(screen.getByLabelText("Realtime Map")).not.toBeChecked();
+    expect(screen.getByLabelText("Global CSpace")).not.toBeChecked();
+    expect(screen.getByLabelText("Local CSpace")).not.toBeChecked();
 
     fireEvent.change(screen.getByLabelText("Filter layers"), {
       target: { value: "laser" },

@@ -75,7 +75,7 @@ async function ensureExists(pathValue: string): Promise<void> {
 
 async function main(): Promise<void> {
   for (const target of targets) {
-    const rawPath = join(releaseRoot, "_raw", target.raw);
+    const rawPath = join(releaseRoot, "robotops-studio", target.raw);
     await ensureExists(rawPath).catch(() => {
       throw new Error(`Missing raw binary: ${basename(rawPath)}`);
     });

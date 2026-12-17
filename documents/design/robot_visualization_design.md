@@ -88,7 +88,7 @@ src/frontend/src/components/robots/robot-visualization/
 
 - 删除 Saved Robots 列表、选择器、保存、删除、切换及相关事件处理。
 - 删除 `robot_visualization_profiles_v1`、`robot_visualization_active_profile_v1`、`defaultProfiles()`、`window.location.hostname` 推断、`VITE_ROBOT_WS_URL` 和 active profile 逻辑。迁移后的初始化仅清除这两个旧 profile key，不据此恢复页面。
-- `robot_visualization_layers_v1` 保留通用图层偏好；每次进入页面均创建独立 `LayerConfigManager`，三路 Images 初始关闭，即使上一页面启用了相机。主题使用 RobotOps 全局状态。
+- `robot_visualization_layers_v2` 保留通用图层偏好；每次进入页面均创建独立 `LayerConfigManager`。`Realtime Map`、`Global CSpace`、`Local CSpace` 默认关闭，需用户手动开启；从 `v1` 迁移时一次性重置这三项可见性并保留颜色、透明度、点大小等其他偏好。三路 Images 每次进入均初始关闭。主题使用 RobotOps 全局状态。
 - 每次进入页面都使用当前 `solutionId + robotId`；IP、SSH 端口、WebSocket 端口和 ThingId 均来自 RobotOps 当前机器人数据或准备会话响应。
 
 ### 3.4 连接区与标题
@@ -375,7 +375,7 @@ sequenceDiagram
     participant SSH as SshTunnelManager
     participant WS as Robot WebSocket
 
-    User->>Page: Open robot_visualization
+    User->>Page: Open robot visualization
     Page->>API: POST visualization/session { pageInstanceId }
     alt SSH port is 22
         API-->>Page: DIRECT + ws://robot:10081
@@ -506,7 +506,7 @@ UI/UX 规格与线框图位于：
 - 参考 `e2e/mock-ws.mjs` 未直接复制为独立 CI 服务。当前 lockfile 的 Playwright 1.60 使用 `page.routeWebSocket` 在测试内创建 TypeScript 协议夹具，已覆盖 subscribe 捕获、WebSocket close、路由过滤 Vite HMR、Direct 与任意 loopback 端口拦截，以及后端 mock 的 SSH 502、heartbeat 404 注入。
 - Playwright 对机器人 WebSocket 使用协议 mock，不访问真实机器人；隧道场景仍通过真实前端会话 API 获取 URL，以验证前端没有硬编码 10081。测试显式断言 subscribe/unsubscribe 以外的控制消息不存在，并验证 Initial Images 默认不订阅。
 - E2E 使用项目现有 mock backend、前端端口和 `webServer` 配置，新增 `robot-visualization.spec.ts`。本环境 Chromium 148 默认 Headless Shell 可正常创建 WebGL canvas，无需额外 SwiftShader 启动参数；测试已断言 `.main-view canvas` 可见且无 `.scene-error`，不增加独立 Vite preview。
-- 后端测试注入 SSH/Server factory 和时钟验证租约，E2E 推进浏览器时钟验证断开后继续由页面发送心跳。测试与构建均使用系统 Node 18，文件路径使用 `fileURLToPath(import.meta.url)` 解析。
+- 后端测试注入 SSH/Server factory 和时钟验证租约，E2E 推进浏览器时钟验证断开后继续由页面发送心跳。测试、构建与 pkg 打包均使用系统 Node 18，`runtime/backendPaths.ts` 根据 `process.pkg.entrypoint` 或入口脚本目录解析快照/源码资源，避免 pkg 无法转换 `import.meta`。前端地图单元上限调整为 32 Mi，可承载实机 5171×4613 的压缩 GridMap。
 
 ## 11. 实际代码变更清单
 

@@ -180,12 +180,13 @@ cd src && npm run test:e2e
 | --- | --- | --- |
 | 后端 tunnel/API/mock | `src/backend/src/robotVisualization.test.ts`，由 `src/test.ts` 导入 | 26 个可视化测试通过。除直连和本机 TCP 双向转发外，覆盖关闭早于创建、SSH 启动取消、过期心跳、迟到 channel、端点变更、会话归属、同源限制及可信主机指纹。 |
 | 后端全量回归 | `npm --workspace backend run test` | 479/479 通过，无失败、跳过或取消；测试进程释放资源后自然退出。 |
-| 前端单测和组件测试 | `src/frontend/tests/` | 18 个文件、76 个测试全部通过。覆盖协议和渲染、连接及订阅前双检查、持续心跳、SSE 断线刷新、页面取消以及位图释放。 |
+| 前端单测和组件测试 | `src/frontend/tests/` | 18 个文件、79 个测试全部通过。新增 5171×4613 真实压缩地图解码、Realtime Map/Global CSpace/Local CSpace 默认关闭及 `v1 → v2` 图层偏好迁移用例，覆盖协议和渲染、连接及订阅前双检查、持续心跳、SSE 断线刷新、页面取消以及位图释放。 |
 | 可视化 E2E | `src/e2e-test/tests/robot-visualization.spec.ts` | 8/8 通过。覆盖直连和隧道、断开后页面发送两个周期心跳、关闭清理、并发标签页、握手后验证拒绝、克隆 Solution 切换、默认关闭摄像头和 320 px 操作。 |
 | 其他 E2E | Diagnostics、Robot Management、Solution Management、Cross-Module、Robot CSV、Artifacts | 51/51 通过；含可视化在内共 59 个相关 E2E。 |
 | 安装和构建 | `npm ci --engine-strict`、`npm run build:backend`、`npm run build:frontend` | Node 18.19.1 下通过；生产构建保留 Vite 分块体积提示，不阻断构建。 |
 
 ### 10.2 未在本环境执行的部分
 
-- `TC-RV-MAN-001～010` 需要真实机器人、实际 SSH 服务、真实 Integration Service 以及 Windows/Linux 打包产物，当前环境未提供这些设备与产物，因此未执行；不得将自动化 mock 结果等同于实机 Host/Origin、mDNS 和打包验收。
+- 已于 2026-12-17 用 Linux 动态打包产物对真实机器人 `10.10.20.34` 完成 Direct（SSH 22）实测：页面显示 `Tegra-Packaged`、`10.10.20.34`、`SSH: 22`、`WS: 10081`、`ThingId: E3BPXBSBNJ`；自动连接后发送 12 条订阅、收到 154 帧，Disconnect 关闭连接，Connect 重新连接并收到 128 帧，返回列表后连接关闭。真实全局地图由 pkg 环境正确解码并渲染为 5 active Topics、0 decode errors；机器人当时未发布 `slam_pose`，因此位姿和需要位姿匹配的激光覆盖层按预期显示 WAITING。该测试暴露并修复了参考工具 `MAX_MAP_CELLS` 上限过小的问题，现调整为 32 Mi 单元。
+- `TC-RV-MAN-002～010` 中的真实 SSH 非 22 隧道、mDNS、Windows/macOS 目标设备执行和强制断网租约回收仍需要对应设备/平台；不得将 Linux Direct 和自动化 mock 结果等同于这些验收。
 - 自动化使用 Chromium 和可控 WebSocket 夹具，未覆盖所有桌面浏览器、触屏设备及无障碍辅助技术的组合。

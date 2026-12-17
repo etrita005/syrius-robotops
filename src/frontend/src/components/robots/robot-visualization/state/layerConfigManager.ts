@@ -1,7 +1,9 @@
 import { createDefaultLayerConfigs, LAYER_DEFINITIONS, selectedLaserTopic } from "../config/topics";
 import type { LayerConfig } from "../types/visualization";
 
-const STORAGE_KEY = "robot_visualization_layers_v1";
+const STORAGE_KEY = "robot_visualization_layers_v2";
+const LEGACY_STORAGE_KEY = "robot_visualization_layers_v1";
+const RESET_ON_MIGRATION = new Set(["realtime_map", "global_cspace", "local_cspace"]);
 
 type Listener = () => void;
 
@@ -81,7 +83,9 @@ export class LayerConfigManager {
 
   private restore(): Record<string, LayerConfig> | undefined {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const currentRaw = localStorage.getItem(STORAGE_KEY);
+      const legacyRaw = currentRaw === null ? localStorage.getItem(LEGACY_STORAGE_KEY) : null;
+      const raw = currentRaw ?? legacyRaw;
       if (!raw) return undefined;
       const parsed = JSON.parse(raw) as unknown;
       if (!parsed || typeof parsed !== "object") return undefined;
@@ -94,7 +98,8 @@ export class LayerConfigManager {
           ...defaults[id],
           ...(id === "laser" ? { laserSource: selectedLaserTopic(patch.laserSource) } : {}),
           ...(typeof patch.visible === "boolean" &&
-              !LAYER_DEFINITIONS.some((layer) => layer.id === id && layer.group === "image")
+              !LAYER_DEFINITIONS.some((layer) => layer.id === id && layer.group === "image") &&
+              !(legacyRaw !== null && RESET_ON_MIGRATION.has(id))
             ? { visible: patch.visible } : {}),
           ...(typeof patch.opacity === "number" && Number.isFinite(patch.opacity)
             ? { opacity: Math.max(0, Math.min(1, patch.opacity)) }
@@ -113,6 +118,14 @@ export class LayerConfigManager {
             ? { deviceId: Math.max(0, Math.floor(patch.deviceId)) }
             : {}),
         };
+      }
+      if (legacyRaw !== null) {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(result));
+          localStorage.removeItem(LEGACY_STORAGE_KEY);
+        } catch {
+          // Keep the migrated in-memory configuration if storage is unavailable.
+        }
       }
       return result;
     } catch {

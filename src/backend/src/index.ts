@@ -1,7 +1,5 @@
-import { Hono } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { serve } from "@hono/node-server";
-import { getConnInfo } from "@hono/node-server/conninfo";
-import { cors } from "hono/cors";
 import { ObjectStore } from "./services/objectStore.js";
 import { ChecksumService } from "./services/checksumService.js";
 import { ArtifactService } from "./services/artifactService.js";
@@ -93,6 +91,29 @@ import { createStaticRoutes } from "./static/staticRoutes.js";
 import { exec } from "node:child_process";
 
 const startupLog = createLogger("App");
+
+const cors = (): MiddlewareHandler => async (c, next) => {
+  c.header("Access-Control-Allow-Origin", "*");
+  c.header("Access-Control-Allow-Methods", "GET,HEAD,PUT,POST,DELETE,PATCH");
+  if (c.req.method === "OPTIONS") {
+    const requested = c.req.header("Access-Control-Request-Headers");
+    if (requested) {
+      c.header("Access-Control-Allow-Headers", requested.split(/\s*,\s*/).join(","));
+      c.header("Vary", "Access-Control-Request-Headers");
+    }
+    return c.body(null, 204);
+  }
+  await next();
+};
+
+function getNodePeerAddress(c: Context): string | undefined {
+  const env = c.env as {
+    server?: { incoming?: { socket?: { remoteAddress?: string } } };
+    incoming?: { socket?: { remoteAddress?: string } };
+  } | undefined;
+  const bindings = env?.server ?? env;
+  return bindings?.incoming?.socket?.remoteAddress;
+}
 
 function openBrowser(url: string): void {
   const platform = process.platform;
@@ -307,7 +328,7 @@ async function main(): Promise<void> {
   app.route("/api/solutions/:solutionId/robots", createRobotRoutes(robotService, robotPowerService));
   app.route(
     "/api/solutions/:solutionId/robots",
-    createRobotVisualizationRoutes(robotVisualizationService, (c) => getConnInfo(c).remote.address)
+    createRobotVisualizationRoutes(robotVisualizationService, getNodePeerAddress)
   );
   app.route("/api/memstore", createMemStoreRoutes(memStoreInstance));
   app.route("/api/sse", createSseRoutes(sseManager));

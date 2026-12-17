@@ -25,7 +25,7 @@ const targets: TargetBinary[] = [
 
 async function main(): Promise<void> {
   for (const target of targets) {
-    const rawPath = join(releaseRoot, "_raw", target.raw);
+    const rawPath = join(releaseRoot, "robotops-studio", target.raw);
     await access(rawPath, constants.F_OK);
     const rawStat = await stat(rawPath);
     if (rawStat.size <= 0) {

@@ -135,7 +135,7 @@ test.describe("robot_visualization with mock backend and WebSocket", () => {
     await expect(diagnostics).toBeVisible();
     await expect(visualization).toBeVisible();
     await expect(diagnostics).toHaveAccessibleName("Diagnostics");
-    await expect(visualization).toHaveAccessibleName("Open robot_visualization");
+    await expect(visualization).toHaveAccessibleName("Open robot visualization");
     await expect(diagnostics).toHaveText("");
     await expect(visualization).toHaveText("");
     await expect(diagnostics.locator("svg")).toHaveCount(1);
@@ -160,7 +160,7 @@ test.describe("robot_visualization with mock backend and WebSocket", () => {
     await appPage.evaluate(() => {
       localStorage.setItem("robot_visualization_profiles_v1", "[]");
       localStorage.setItem("robot_visualization_active_profile_v1", "default");
-      localStorage.setItem("robot_visualization_layers_v1", "{}");
+      localStorage.setItem("robot_visualization_layers_v2", "{}");
       localStorage.setItem("robotops_theme", "white");
     });
     const connections = await captureSockets(appPage);
@@ -182,7 +182,7 @@ test.describe("robot_visualization with mock backend and WebSocket", () => {
     await expect(appPage.getByText(/Saved Robots/i)).toHaveCount(0);
     expect(await appPage.evaluate(() => localStorage.getItem("robot_visualization_profiles_v1"))).toBeNull();
     expect(await appPage.evaluate(() => localStorage.getItem("robot_visualization_active_profile_v1"))).toBeNull();
-    expect(await appPage.evaluate(() => localStorage.getItem("robot_visualization_layers_v1"))).toBe("{}");
+    expect(await appPage.evaluate(() => localStorage.getItem("robot_visualization_layers_v2"))).toBe("{}");
     expect(await appPage.evaluate(() => localStorage.getItem("robotops_theme"))).toBe("white");
 
     await expect(appPage.getByTestId("robot-visualization-status")).toContainText("CONNECTED");
@@ -196,6 +196,9 @@ test.describe("robot_visualization with mock backend and WebSocket", () => {
     expect(initialTopics).not.toContain("sensors_camera_image");
     expect(initialTopics).not.toContain("sensors_top_camera_image");
     expect(initialTopics).not.toContain("sensors_depth_image");
+    expect(initialTopics).not.toContain("nav_realtime_map");
+    expect(initialTopics).not.toContain("nav_global_cspace");
+    expect(initialTopics).not.toContain("nav_local_cspace");
     expect(connections[0].commands.every((message) => message.op === "subscribe" || message.op === "unsubscribe")).toBe(true);
 
     await appPage.getByTestId("robot-visualization-disconnect").click();

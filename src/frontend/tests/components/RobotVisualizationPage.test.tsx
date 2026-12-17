@@ -395,12 +395,12 @@ describe("RobotVisualizationPage", () => {
   it("removes legacy saved robots while preserving layer preferences", async () => {
     localStorage.setItem("robot_visualization_profiles_v1", "[]");
     localStorage.setItem("robot_visualization_active_profile_v1", "default");
-    localStorage.setItem("robot_visualization_layers_v1", "{}");
+    localStorage.setItem("robot_visualization_layers_v2", "{}");
     renderPage();
     await waitFor(() => expect(mocks.create).toHaveBeenCalled());
     expect(localStorage.getItem("robot_visualization_profiles_v1")).toBeNull();
     expect(localStorage.getItem("robot_visualization_active_profile_v1")).toBeNull();
-    expect(localStorage.getItem("robot_visualization_layers_v1")).toBe("{}");
+    expect(localStorage.getItem("robot_visualization_layers_v2")).toBe("{}");
   });
 
   it("closes the ready tunnel once when pagehide is followed by unmount", async () => {

@@ -1,9 +1,8 @@
 import type { ValueMap } from "flowed";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { SshFileTransferTask, type SshFileTransferParams } from "./sshFileTransferTask.js";
+import { resolveBackendPath } from "../../runtime/backendPaths.js";
 
-const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "res", "update-iot-gateway-config.py");
+const SCRIPT_PATH = resolveBackendPath("res", "update-iot-gateway-config.py");
 const REMOTE_SCRIPT_PATH = "/tmp/update-iot-gateway-config.py";
 
 export class TransferIotGatewayConfigTask extends SshFileTransferTask {

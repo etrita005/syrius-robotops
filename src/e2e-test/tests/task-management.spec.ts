@@ -1226,13 +1226,13 @@ test.describe("Blackbox Log Collection", () => {
     await appPage.waitForTimeout(500);
 
     // Robot step: no robot selected, so Next stays disabled until device ids are entered.
-    const deviceIds = modal.getByLabel("Device IDs");
-    await expect(deviceIds).toBeVisible();
+    const thingIds = modal.getByLabel("Thing IDs");
+    await expect(thingIds).toBeVisible();
     await expect(modal.getByText("0 robots selected")).toBeVisible();
     await expect(modal.getByRole("button", { name: "Next" })).toBeDisabled();
 
-    await deviceIds.fill("MANUAL-DID-1\nMANUAL-DID-2");
-    await expect(modal.getByText("2 device ids entered")).toBeVisible();
+    await thingIds.fill("MANUAL-DID-1\nMANUAL-DID-2");
+    await expect(modal.getByText("2 Thing IDs entered")).toBeVisible();
     await expect(modal.getByRole("button", { name: "Next" })).toBeEnabled();
     await modal.getByRole("button", { name: "Next" }).click();
     await appPage.waitForTimeout(500);
@@ -1243,7 +1243,7 @@ test.describe("Blackbox Log Collection", () => {
     await appPage.waitForTimeout(500);
 
     // Confirm step shows the manual device ids
-    await expect(modal.getByText("Manual Device IDs:")).toBeVisible();
+    await expect(modal.getByText("Manual Thing IDs:")).toBeVisible();
     await expect(modal.getByText("MANUAL-DID-1, MANUAL-DID-2")).toBeVisible();
 
     await modal.getByRole("button", { name: "Create" }).click();

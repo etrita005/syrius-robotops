@@ -198,7 +198,7 @@ src/package.json package:all
   │     └─ pkg dist/index.js --config pkg.config.json
   │
   ├─ 5. tsx scripts/compress-binaries.ts
-  │     └─ 按配置压缩 release/_raw 中的各平台二进制
+  │     └─ 按配置压缩 release/robotops-studio 中的各平台二进制
   │
   └─ 6. tsx scripts/verify-release.ts
         ├─ release/windows-amd64/robotops-studio.exe
@@ -242,7 +242,7 @@ node24-linuxstatic-x64
       "node24-linux-x64",
       "node24-linuxstatic-x64"
     ],
-    "outputPath": "../../release/_raw"
+    "outputPath": "../../release/robotops-studio"
   }
 }
 ```

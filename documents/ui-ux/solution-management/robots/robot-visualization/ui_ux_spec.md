@@ -36,13 +36,13 @@ Solutions / <Solution name> / Robots / robot_visualization
 操作顺序保持电源操作在前，其后依次为：
 
 1. `Diagnostics`：建议使用 Carbon `Activity` 图标，ghost icon-only button。
-2. `Open robot_visualization`：建议使用 Carbon `View` 图标，ghost icon-only button。
+2. `Open robot visualization`：建议使用 Carbon `View` 图标，ghost icon-only button。
 
 网格和列表中的顺序一致。两个按钮的点击区域不得小于 Carbon 对应 size 的可点击尺寸，图标本身不得作为唯一可访问名称。
 
 ### 3.2 行为
 
-- 鼠标悬停和键盘聚焦分别显示 `Diagnostics`、`Open robot_visualization` tooltip。
+- 鼠标悬停和键盘聚焦分别显示 `Diagnostics`、`Open robot visualization` tooltip。
 - 点击后不触发卡片或行的 Robot Details。
 - Diagnostics 继续打开当前机器人的诊断浮窗。
 - robot_visualization 替换主内容区为独立页面，并传递当前 `solutionId + robotId`。
@@ -89,6 +89,7 @@ Direct 页面显示 `Tunnel: Not required`，不显示 Local endpoint；实际�
 - **中央栏**：`Live operations` / 当前机器人摘要、MainView 和底部 Images。MainView 顶部提供 Fit、Robot、Follow、缩放、Rotate L/R、Grid、Axes、Measure、Screenshot；Three.js 画布显示地图、机器人轮廓、位姿、路径、CSpace、激光和 Marker 等。
 - **右栏 Inspector（桌面约 344 px）**：Robot State、Path Properties、Sensors、Other Robots、Topics/Stats 和 Map/Mapping Markers 等既有详情。
 - 图层设置、四路激光单选、Images 默认不订阅和各路图像独立开关/解码节流保持参考工具原状。
+- `Realtime Map`、`Global CSpace`、`Local CSpace` 默认不勾选，也不发送对应 Topic 订阅；用户手动勾选后才显示并订阅。
 
 RobotOps 的页面外壳不得与参考工具的 `100vh`、全局 Carbon 覆盖或通用 CSS 类直接叠加。样式必须按 `robot-visualization` 命名空间或 CSS Modules 隔离，高度使用 RobotOps 主内容区的可用高度。
 
@@ -124,7 +125,7 @@ RobotOps 的页面外壳不得与参考工具的 `100vh`、全局 Carbon 覆盖�
 - Save robot、Delete saved robot、Remember robot 等按钮或复选框。
 - 通过 localStorage 恢复上次机器人、IP 或端口的行为。
 
-图层偏好可以保存，但不得把 `alias`、`address`、SSH/WebSocket 端口、ThingId、sessionId 或 SSH 凭据打包进这些偏好。主题只使用 RobotOps 全局状态；参考工具的 `robot_visualization_theme_v1` 不作为第二个主题来源。
+图层偏好保存在 `robot_visualization_layers_v2`，但不得把 `alias`、`address`、SSH/WebSocket 端口、ThingId、sessionId 或 SSH 凭据打包进这些偏好。旧的 `v1` 偏好迁移时重置 Realtime Map 与 Global/Local CSpace 的可见性，保留其他图层设置。主题只使用 RobotOps 全局状态；参考工具的 `robot_visualization_theme_v1` 不作为第二个主题来源。
 
 ## 8. 响应式、主题与可访问性
 
