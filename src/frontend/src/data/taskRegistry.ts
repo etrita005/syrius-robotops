@@ -576,6 +576,53 @@ const BACKUP_CALIBRATION_RESULT_DAG: DagDefinition = {
   },
 };
 
+const DEPLOY_CALIBRATION_RESULT_DAG: DagDefinition = {
+  tasks: {
+    transfer: {
+      requires: ["robotIp", "robotPort", "artifactId"],
+      resolver: {
+        name: "TransferCalibrationResultTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+          artifactId: "artifactId",
+        },
+        results: { done: "transfer_done" },
+      },
+      provides: ["transfer_done"],
+    },
+    deploy: {
+      requires: ["robotIp", "robotPort", "transfer_done"],
+      resolver: {
+        name: "DeployCalibrationResultTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "deploy_done" },
+      },
+      provides: ["deploy_done"],
+    },
+  },
+};
+
+const DEPLOY_CALIBRATION_RESULT_ERROR_DAG: DagDefinition = {
+  tasks: {
+    error_cleanup: {
+      requires: ["robotIp", "robotPort"],
+      resolver: {
+        name: "DeleteCalibrationResultTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "error_cleanup_done" },
+      },
+      provides: ["error_cleanup_done"],
+    },
+  },
+};
+
 const DEPLOY_APPLET_ENGINE_CONFIG_DAG: DagDefinition = {
   tasks: {
     transfer: {
@@ -1372,6 +1419,26 @@ export const TASK_REGISTRY: TaskRegistry = {
           defaultValue: "/tmp",
           description:
             "Directory on this machine where <robot alias>_formal_zone.zip will be saved.",
+        },
+      },
+    },
+    {
+      type: "deploy-calibration-result",
+      name: "Deploy Calibration Result",
+      description: "Apply the backed-up calibration result file.",
+      robotSelection: {
+        mode: "multiple",
+        description:
+          "Select one or more target robots to deploy the calibration result package.",
+      },
+      dag: DEPLOY_CALIBRATION_RESULT_DAG,
+      expectedResults: ["deploy_done"],
+      errorDag: DEPLOY_CALIBRATION_RESULT_ERROR_DAG,
+      params: {
+        artifactId: {
+          type: "artifact",
+          label: "Calibration result package",
+          required: true,
         },
       },
     },

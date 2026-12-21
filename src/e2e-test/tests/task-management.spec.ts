@@ -123,8 +123,8 @@ test.describe("Task Management", () => {
     const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
 
-    // All 22 multi-robot task types should show "Multiple robots" (after Set Charging Thresholds was added)
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    // All 23 multi-robot task types should show "Multiple robots" (after Deploy Calibration Result was added)
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
 
     // Verify the single-robot task type is present
     await expect(modal.getByText("Robot selection: Single robot")).toBeVisible();
@@ -263,8 +263,8 @@ test.describe("Task Management", () => {
     const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
 
-    // All 22 multi-robot task types should show "Multiple robots" (after Set Charging Thresholds was added)
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    // All 23 multi-robot task types should show "Multiple robots" (after Deploy Calibration Result was added)
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
   });
 
   test("TC-E2E-TASK-013: Update IoT Gateway Config leads to multi-robot step 2", async ({
@@ -627,7 +627,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install App")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
   });
 
   test("TC-E2E-TASK-020: Install App leads to multi-robot step 2 then params step", async ({
@@ -692,7 +692,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Upgrade Alpha1.9 Movebase")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
   });
 
   test("TC-E2E-A19MB-002: Upgrade Alpha1.9 Movebase shows multi-robot selection", async ({
@@ -746,7 +746,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install Dragonball3 firmware")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
   });
 
   test("TC-E2E-DB3-003: Install Dragonball3 firmware leads to multi-robot step 2", async ({
@@ -838,7 +838,7 @@ test.describe("Install Deb Package", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install Deb Package", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
   });
 
   test("TC-E2E-DEB-003: Install Deb Package leads to robot selection and params step", async ({
@@ -933,7 +933,7 @@ test.describe("Update Algorithm Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Update Algorithm Config", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
   });
 
   test("TC-E2E-UAC-002: Update Algorithm Config selection leads to multi-robot step 2", async ({
@@ -1038,7 +1038,7 @@ test.describe("Blackbox Log Collection", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Collect BlackBox Logs")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
   });
 
   test("TC-E2E-BBL-002: full wizard flow completes and result details show the S3 link", async ({
@@ -1317,7 +1317,7 @@ test.describe("Robot Power Tasks", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Shutdown Robots", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
 
     await modal.getByText("Shutdown Robots", { exact: true }).click();
     await appPage.waitForTimeout(300);
@@ -1419,7 +1419,7 @@ test.describe("Set Charging Thresholds Tasks", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Set Charging Thresholds", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
 
     await modal.getByText("Set Charging Thresholds", { exact: true }).click();
     await appPage.waitForTimeout(300);
@@ -1550,7 +1550,7 @@ test.describe("Backup Calibration Result", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Backup Calibration Result")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(22);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
 
     // Close modal to avoid stale state in next test
     await appPage.keyboard.press("Escape");
@@ -1688,5 +1688,189 @@ test.describe("Backup Calibration Result", () => {
     await expect(
       appPage.locator("tr").filter({ hasText: "Backup Calibration Result" }).first()
     ).toContainText("Success", { timeout: 30000 });
+  });
+});
+
+test.describe("Deploy Calibration Result", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let solutionId: string;
+  let artifactId: string;
+  let artifactFileName: string;
+  let artifactFilePath: string;
+
+  test.beforeAll(async ({ apiURL }) => {
+    const meta = await createSolutionViaAPI(
+      apiURL,
+      "Calibration Deploy Test Solution",
+      "E2E calibration deploy test",
+    );
+    solutionId = meta.id;
+    await addRobotViaAPI(apiURL, solutionId, "192.168.1.10");
+    await addRobotViaAPI(apiURL, solutionId, "192.168.1.11");
+
+    artifactFileName = `e2e-deploy-calib-${randomUUID()}.zip`;
+    artifactFilePath = join(tmpdir(), artifactFileName);
+    await writeFile(artifactFilePath, "e2e dummy calibration package");
+    const uploaded = await uploadArtifactViaAPI(apiURL, artifactFilePath, ["e2e-deploy-calib"]);
+    artifactId = uploaded.artifact.id;
+  });
+
+  test.afterAll(async ({ apiURL }) => {
+    await deleteSolutionViaAPI(apiURL, solutionId).catch(() => {});
+    if (artifactId) {
+      await fetch(`${apiURL}/api/artifacts/${artifactId}`, { method: "DELETE" }).catch(() => {});
+    }
+    if (artifactFilePath) {
+      await unlink(artifactFilePath).catch(() => {});
+    }
+  });
+
+  test("TC-E2E-DEPLOY-CALIB-001: task type appears with multi-robot selection", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "Calibration Deploy Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await expect(modal.getByText("Deploy Calibration Result", { exact: true })).toBeVisible();
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+
+    // Close modal to avoid stale state in next test
+    await appPage.keyboard.press("Escape");
+    await appPage.waitForTimeout(500);
+  });
+
+  test("TC-E2E-DEPLOY-CALIB-002: flow can be created via API", async ({
+    appPage,
+    apiURL,
+  }) => {
+    const response = await appPage.evaluate(async (url) => {
+      const res = await fetch(`${url}/api/flows`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "user",
+          dag: {
+            tasks: {
+              transfer: {
+                requires: ["robotIp", "robotPort", "artifactId"],
+                provides: ["transfer_done"],
+                resolver: {
+                  name: "TransferCalibrationResultTask",
+                  params: {
+                    robotIp: "robotIp",
+                    robotPort: "robotPort",
+                    artifactId: "artifactId",
+                  },
+                  results: { done: "transfer_done" },
+                },
+              },
+              deploy: {
+                requires: ["robotIp", "robotPort", "transfer_done"],
+                provides: ["deploy_done"],
+                resolver: {
+                  name: "DeployCalibrationResultTask",
+                  params: {
+                    robotIp: "robotIp",
+                    robotPort: "robotPort",
+                  },
+                  results: { done: "deploy_done" },
+                },
+              },
+            },
+          },
+          input: {
+            solutionId: "test-sol",
+            robotIds: [],
+            taskName: "Deploy Calibration Result",
+            robotIp: "192.168.1.10",
+            robotPort: 22,
+            artifactId: "artifact-1",
+          },
+          expectedResults: ["deploy_done"],
+        }),
+      });
+      return { status: res.status, body: await res.json() };
+    }, apiURL);
+
+    assert.equal(response.status, 201);
+    assert.ok(response.body.id);
+    assert.equal(response.body.state, "RUNNING");
+  });
+
+  test("TC-E2E-DEPLOY-CALIB-003: params step shows artifact picker", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "Calibration Deploy Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await modal.getByText("Deploy Calibration Result", { exact: true }).first().click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByLabel("Select 192.168.1.10").check();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await expect(modal.getByText("Calibration result package")).toBeVisible();
+    await expect(modal.locator("#artifact-search-artifactId")).toBeVisible();
+    await expect(modal.getByPlaceholder("Search artifacts...")).toBeVisible();
+
+    // Close modal to avoid stale state in next test
+    await appPage.keyboard.press("Escape");
+    await appPage.waitForTimeout(500);
+  });
+
+  test("TC-E2E-DEPLOY-CALIB-004: batch deploy creates one flow per robot", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "Calibration Deploy Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await modal.getByText("Deploy Calibration Result", { exact: true }).first().click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByLabel("Select all robots").check();
+    await expect(modal.getByText("2 robots selected")).toBeVisible();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByPlaceholder("Search artifacts...").fill(artifactFileName);
+    await expect(modal.getByText(artifactFileName)).toBeVisible({ timeout: 5000 });
+    await modal.getByText(artifactFileName).click();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByRole("button", { name: "Create" }).click();
+    await appPage.waitForTimeout(1000);
+
+    // One flow is created per selected robot.
+    await expect(
+      appPage.locator("tr").filter({ hasText: "Deploy Calibration Result" })
+    ).toHaveCount(2, { timeout: 15000 });
+    await expect(
+      appPage.locator("tr").filter({ hasText: "Deploy Calibration Result" }).first()
+    ).toContainText("Success", { timeout: 40000 });
   });
 });

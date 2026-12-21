@@ -254,6 +254,25 @@ input variables ──→ [transfer] ──→ [script_transfer] ──→ [upgr
 - `script_transfer` 节点将 `res/upgrade_bup.sh` 传输到机器人的 `/tmp/upgrade_bup.sh`，供后续 UpgradeBUPTask 使用
 - `wait_reconnect` 参数：`timeout: 180000`（等待 SSH 先断开再重连成功，单位 ms）
 
+#### deploy-calibration-result（应用标定文件）
+
+两步流程，含异常清理：
+
+```
+input variables ──→ [transfer (SCP)] ──→ [deploy (sudo)] ──→ deploy_done
+如果主流程任一任务失败：
+[error_cleanup] ──→ error_cleanup_done
+```
+
+- 解析器：`TransferCalibrationResultTask`, `DeployCalibrationResultTask`, `DeleteCalibrationResultTask`
+- 机器人选择：多机器人（每台机器人创建一个独立 flow）
+- 输入依赖：`robotIp`, `robotPort`, `artifactId`
+- 预期结果：`deploy_done`
+- 参数：`artifactId`（label: `Calibration result package`，type: `artifact`，必填）
+- `transfer` 节点将选中的标定文件压缩包 SCP 到机器人 `/tmp/formal_zone_package.zip`
+- `deploy` 节点以 sudo 执行：解压压缩包到 `/tmp` 得到 `/tmp/formal_zone`，清空 `/opt/cosmos/etc/calib/calibration_result/formal_zone` 下的内容，将解压出的标定文件复制到该目录，执行 `chown -R kalibr-data:kalibr-data /opt/cosmos/etc/calib/calibration_result/formal_zone`，最后清理 `/tmp/formal_zone` 与 `/tmp/formal_zone_package.zip`
+- 异常 DAG：`DeleteCalibrationResultTask` 以 sudo 执行 `rm -rf /tmp/formal_zone_package.zip /tmp/formal_zone`
+
 #### backup-calibration-result（备份标定文件）
 
 两步流程：
