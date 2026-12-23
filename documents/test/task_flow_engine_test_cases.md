@@ -636,7 +636,7 @@
 | **测试目标** | 验证 `ApplyAlpha2MapTask` 生成的远程命令覆盖清旧地图、解压新地图、修正目录所有权、删除 SQLite 数据库文件、重启 marie 服务五步操作 |
 | **前置条件** | 实例化可测试子类，直接读取生成的 SSH 命令字符串 |
 | **输入** | 不传递额外参数 |
-| **预期结果** | 命令包含 `rm -rf /opt/cosmos/map/ws/*`、`unzip -o /tmp/alpha2_map_package.zip -d /opt/cosmos/map/ws`、`chown -R pivot:pivot /opt/cosmos/map/`、`rm /opt/cosmos/map/sqlite/*`、`systemctl restart marie.service`，通过 `&&` 链式连接；`sudo` 为 true、`commandTimeout` 默认为 60000 |
+| **预期结果** | 命令包含 `rm -rf /opt/cosmos/map/ws/*`、`unzip -o /tmp/alpha2_map_package.zip -d /opt/cosmos/map/ws`、`chown -R pivot:pivot /opt/cosmos/map/`、`rm -rf /opt/cosmos/map/sqlite/*`、`systemctl restart marie.service || true`，通过 `&&` 链式连接；`sudo` 为 true、`commandTimeout` 默认为 60000 |
 | **验证点** | 命令步骤正确且安全，遵循 SOP 规范 |
 
 ### TC-TFE-059：Alpha2 地图清理任务删除传输的压缩包

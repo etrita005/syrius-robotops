@@ -905,8 +905,8 @@ Same as `SshCommandTask`.
   1. `rm -rf /opt/cosmos/map/ws/*` — clear existing map data
   2. `unzip -o /tmp/alpha2_map_package.zip -d /opt/cosmos/map/ws` — extract new map package
   3. `chown -R pivot:pivot /opt/cosmos/map/` — update directory ownership
-  4. `rm /opt/cosmos/map/sqlite/*` — delete existing SQLite database files
-  5. `systemctl restart marie.service` — restart the marie service
+  4. `rm -rf /opt/cosmos/map/sqlite/*` — delete existing SQLite database files
+  5. `systemctl restart marie.service || true` — restart the marie service (failure is non-fatal)
 - Commands are `&&`-chained; any step failure fails the entire task
 - Default 60-second timeout accommodates map extraction
 - The map package is expected at `/tmp/alpha2_map_package.zip` (transferred by `TransferAlpha2MapTask`)
