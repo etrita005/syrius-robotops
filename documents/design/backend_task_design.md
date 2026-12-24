@@ -1766,3 +1766,93 @@ Same as `SshCommandTask`, plus:
   On success it returns `{ ...baseResult, thresholds: <readBack>, verified: true }`. Any throw marks the flow `FAILED`.
 - Batch DAG: the `set-thresholds` task type fans out one flow per selected robot. Its single `setThresholds` node maps `robotIp`, `robotPort`, `threshold1`~`threshold4` from flow input and exposes `thresholds_set` as the expected result.
 - Mock variant (`MockSetThresholdsTask`) validates the parameters, logs them, sleeps ~1 s, and returns success with the requested `thresholds` and `verified: true` so flows and E2E can run without a robot.
+
+---
+
+## 53. TransferCalibrationResultTask
+
+### Overview
+
+Uploads the calibration result package (selected artifact) to the target robot via SCP using the inherited `SshFileTransferTask`.
+
+### Input Parameters
+
+Inherits all from `SshFileTransferTask`:
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `robotIp` | `string` | (required) | Target robot IP |
+| `robotPort` | `number \| string` | `22` | SSH port |
+| `artifactId` | `string` | (required) | Artifact ID of the calibration result package |
+
+`buildParams` always sets `sudo = true` and overrides `remoteFilePath` to `/tmp/formal_zone_package.zip`.
+
+`onExec` resolves the local artifact path through `context.artifactService.getArtifactPath(artifactId)` and passes it as `localFilePath` to the parent implementation. If `artifactId` or `artifactService` is absent, the original params are passed through unchanged.
+
+### Output Parameters
+
+Same as `SshFileTransferTask` (`done`, `success`, `bytesTransferred`, `localChecksum`, `remoteChecksum`, `integrityVerified`).
+
+### Notes
+
+- Mock counterpart: `MockTransferCalibrationResultTask` logs the artifact ID, sleeps ~3 s, and returns success.
+
+---
+
+## 54. DeployCalibrationResultTask
+
+### Overview
+
+Extracts the uploaded calibration result package and replaces the formal_zone calibration files on the robot.
+
+### Input Parameters
+
+Inherits all from `SshCommandTask`:
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `robotIp` | `string` | (required) | Target robot IP |
+| `robotPort` | `number \| string` | `22` | SSH port |
+
+`buildParams` forces `sudo = true`, `retryCount = 1`, and `commandTimeout` defaults to `60000` (explicit values are honored).
+
+### Output Parameters
+
+Same as `SshCommandTask`.
+
+### Notes
+
+- Command (single SSH command, chained with `&&`, run via `sudo`):
+  1. Verify `/tmp/formal_zone_package.zip` exists
+  2. Verify deploy target `/opt/cosmos/etc/calib/calibration_result/formal_zone` exists
+  3. Remove stale `/tmp/formal_zone` and extract the package into `/tmp` (`unzip -o ... -d /tmp`)
+  4. Verify `/tmp/formal_zone` was extracted
+  5. Clear the target directory contents: `find /opt/cosmos/etc/calib/calibration_result/formal_zone -mindepth 1 -delete`
+  6. Copy extracted files: `cp -a /tmp/formal_zone/. /opt/cosmos/etc/calib/calibration_result/formal_zone/`
+  7. Restore ownership: `chown -R kalibr-data:kalibr-data /opt/cosmos/etc/calib/calibration_result/formal_zone`
+  8. Remove temporary files: `rm -rf /tmp/formal_zone /tmp/formal_zone_package.zip`
+- Each guard clause uses `|| { echo ... >&2; exit 1; }`, which stays inside a single `&&` segment so `SshCommandTask`'s sudo wrapping continues to work.
+- Mock counterpart: `MockDeployCalibrationResultTask` logs, sleeps ~5 s, and returns success.
+
+---
+
+## 55. DeleteCalibrationResultTask
+
+### Overview
+
+Cleanup task used by the `deploy-calibration-result` error DAG to remove temporary files left on the robot.
+
+### Input Parameters
+
+Inherits all from `SshCommandTask` (`robotIp`, `robotPort`).
+
+`buildParams` forces `sudo = true`.
+
+### Output Parameters
+
+Same as `SshCommandTask`.
+
+### Notes
+
+- Command: `rm -rf /tmp/formal_zone_package.zip /tmp/formal_zone`
+- Mock counterpart: `MockDeleteCalibrationResultTask` logs, sleeps ~1 s, and returns success.

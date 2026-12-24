@@ -5498,6 +5498,14 @@ import {
   buildCalibrationArchiveFileName,
 } from "./tasks/real/backupCalibrationResultTask.js";
 import { MockBackupCalibrationResultTask } from "./tasks/mock/mockBackupCalibrationResultTask.js";
+import {
+  TransferCalibrationResultTask,
+  DeployCalibrationResultTask,
+  DeleteCalibrationResultTask,
+  MockTransferCalibrationResultTask,
+  MockDeployCalibrationResultTask,
+  MockDeleteCalibrationResultTask,
+} from "./tasks/index.js";
 
 class TestableSshFileDownloadTask extends SshFileDownloadTask {
   public params(params: ValueMap = {}): ValueMap {
@@ -5790,6 +5798,285 @@ describe("BackupCalibrationResultTask - Flow Integration", () => {
       downloadResult.localFilePath,
       pathJoin("/tmp", "Robot-01_formal_zone.zip")
     );
+    testEngine.destroy();
+  });
+});
+
+class TestableDeployCalibrationResultTask extends DeployCalibrationResultTask {
+  public command(params: ValueMap = {}): string {
+    return this.getSshCommand(params);
+  }
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+class TestableDeleteCalibrationResultTask extends DeleteCalibrationResultTask {
+  public command(params: ValueMap = {}): string {
+    return this.getSshCommand(params);
+  }
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+class TestableTransferCalibrationResultTask extends TransferCalibrationResultTask {
+  public lastSeenLocalFilePath: string | undefined;
+  public superCalled = false;
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+  public stubbedSuperOnExec(params: ValueMap): ValueMap {
+    this.superCalled = true;
+    this.lastSeenLocalFilePath = params.localFilePath as string;
+    return {
+      done: true,
+      success: true,
+      bytesTransferred: 0,
+      localChecksum: "",
+      remoteChecksum: "",
+      integrityVerified: true,
+    };
+  }
+}
+
+function installTransferCalibrationStub(): () => void {
+  const parentProto = Object.getPrototypeOf(TransferCalibrationResultTask.prototype) as {
+    onExec: (params: ValueMap, context?: ValueMap) => Promise<ValueMap>;
+  };
+  const original = parentProto.onExec;
+  parentProto.onExec = async function (
+    this: TestableTransferCalibrationResultTask | object,
+    params: ValueMap,
+    context?: ValueMap
+  ) {
+    if (this instanceof TestableTransferCalibrationResultTask) {
+      return this.stubbedSuperOnExec(params);
+    }
+    return original.call(this, params, context);
+  };
+  return () => {
+    parentProto.onExec = original;
+  };
+}
+
+describe("Deploy Calibration Result tasks", () => {
+  let restoreTransferStub: (() => void) | undefined;
+
+  beforeEach(() => {
+    restoreTransferStub = installTransferCalibrationStub();
+  });
+
+  afterEach(() => {
+    restoreTransferStub?.();
+    restoreTransferStub = undefined;
+  });
+
+  it("TC-UNIT-DEPLOY-CALIB-001: DeployCalibrationResultTask builds params with sudo defaults", () => {
+    const task = new TestableDeployCalibrationResultTask();
+    const built = task.params({ robotIp: "10.0.0.1", robotPort: 22 });
+
+    assert.equal(built.sudo, true);
+    assert.equal(built.commandTimeout, 60000);
+    assert.equal(built.retryCount, 1);
+  });
+
+  it("TC-UNIT-DEPLOY-CALIB-002: DeployCalibrationResultTask builds ordered deploy command", () => {
+    const task = new TestableDeployCalibrationResultTask();
+    const cmd = task.command({});
+
+    const expected = [
+      `[ -f /tmp/formal_zone_package.zip ] || { echo "Calibration result package not found: /tmp/formal_zone_package.zip" >&2; exit 1; }`,
+      `[ -d /opt/cosmos/etc/calib/calibration_result/formal_zone ] || { echo "Deploy target not found: /opt/cosmos/etc/calib/calibration_result/formal_zone" >&2; exit 1; }`,
+      "rm -rf /tmp/formal_zone",
+      "unzip -o /tmp/formal_zone_package.zip -d /tmp",
+      `[ -d /tmp/formal_zone ] || { echo "Extracted formal_zone directory not found in package: /tmp/formal_zone_package.zip" >&2; exit 1; }`,
+      "find /opt/cosmos/etc/calib/calibration_result/formal_zone -mindepth 1 -delete",
+      "cp -a /tmp/formal_zone/. /opt/cosmos/etc/calib/calibration_result/formal_zone/",
+      "chown -R kalibr-data:kalibr-data /opt/cosmos/etc/calib/calibration_result/formal_zone",
+      "rm -rf /tmp/formal_zone /tmp/formal_zone_package.zip",
+    ].join(" && ");
+
+    assert.equal(cmd, expected);
+    assert.equal(cmd.includes("kalibr-data:kalibr-data"), true);
+    assert.equal(cmd.includes("/home/developer"), false);
+  });
+
+  it("TC-UNIT-DEPLOY-CALIB-003: DeleteCalibrationResultTask returns cleanup command and forces sudo", () => {
+    const task = new TestableDeleteCalibrationResultTask();
+    const cmd = task.command({});
+    assert.equal(cmd, "rm -rf /tmp/formal_zone_package.zip /tmp/formal_zone");
+    const built = task.params({ robotIp: "192.168.1.10" });
+    assert.equal(built.sudo, true);
+  });
+
+  it("TC-UNIT-DEPLOY-CALIB-004: TransferCalibrationResultTask hardcodes the remote target path", () => {
+    const task = new TestableTransferCalibrationResultTask();
+    const built = task.params({
+      robotIp: "192.168.1.10",
+      robotPort: 22,
+      artifactId: "artifact-1",
+      localFilePath: "/tmp/x.zip",
+    });
+
+    assert.equal(built.remoteFilePath, "/tmp/formal_zone_package.zip");
+    assert.equal(built.sudo, true);
+    assert.equal(built.robotIp, "192.168.1.10");
+    assert.equal(built.robotPort, 22);
+  });
+
+  it("TC-UNIT-DEPLOY-CALIB-005: TransferCalibrationResultTask resolves artifact via getArtifactPath and forwards localFilePath", async () => {
+    const task = new TestableTransferCalibrationResultTask();
+    const tmpDir = mkdtempSync(pathJoin(osTmpdir(), "calib-getpath-"));
+    const stubArtifactPath = pathJoin(tmpDir, "formal_zone_package.zip");
+    writeFileSync(stubArtifactPath, "stub-zip-content");
+    let receivedArtifactId: string | undefined;
+    const artifactService = {
+      async getArtifactPath(artifactId: string): Promise<string> {
+        receivedArtifactId = artifactId;
+        return stubArtifactPath;
+      },
+    };
+
+    const result = await task.exec(
+      { robotIp: "192.168.1.10", artifactId: "art-1" },
+      { artifactService }
+    );
+
+    assert.equal(result.success, true);
+    assert.equal(task.superCalled, true, "super.onExec should be invoked");
+    assert.equal(receivedArtifactId, "art-1");
+    assert.equal(task.lastSeenLocalFilePath, stubArtifactPath);
+  });
+
+  it("TC-UNIT-DEPLOY-CALIB-006: TransferCalibrationResultTask falls through to super when artifactId/service is absent", async () => {
+    const task = new TestableTransferCalibrationResultTask();
+    const tmpDir = mkdtempSync(pathJoin(osTmpdir(), "calib-fallthrough-"));
+    const localFilePath = pathJoin(tmpDir, "x.zip");
+    writeFileSync(localFilePath, "stub");
+
+    const result = await task.exec({
+      robotIp: "192.168.1.10",
+      localFilePath,
+    });
+
+    assert.equal(result.success, true);
+    assert.equal(task.superCalled, true);
+    assert.equal(task.lastSeenLocalFilePath, localFilePath);
+  });
+
+  it("TC-UNIT-DEPLOY-CALIB-007: Mock Deploy Calibration Result tasks return success", async () => {
+    const transferMock = new MockTransferCalibrationResultTask();
+    const deployMock = new MockDeployCalibrationResultTask();
+    const deleteMock = new MockDeleteCalibrationResultTask();
+
+    const [t, d, x] = await Promise.all([
+      transferMock.exec({ robotIp: "192.168.1.10", artifactId: "a" }),
+      deployMock.exec({ robotIp: "192.168.1.10" }),
+      deleteMock.exec({ robotIp: "192.168.1.10" }),
+    ]);
+
+    assert.equal(t.done, true);
+    assert.equal(t.success, true);
+    assert.equal(t.integrityVerified, true);
+    assert.equal(d.done, true);
+    assert.equal(d.success, true);
+    assert.equal(d.exitCode, 0);
+    assert.equal(x.done, true);
+    assert.equal(x.success, true);
+    assert.equal(x.exitCode, 0);
+  });
+
+  it("TC-UNIT-DEPLOY-CALIB-008: tasks/index.ts exports all six Deploy Calibration Result task classes", () => {
+    assert.equal(typeof TransferCalibrationResultTask, "function");
+    assert.equal(typeof DeployCalibrationResultTask, "function");
+    assert.equal(typeof DeleteCalibrationResultTask, "function");
+    assert.equal(typeof MockTransferCalibrationResultTask, "function");
+    assert.equal(typeof MockDeployCalibrationResultTask, "function");
+    assert.equal(typeof MockDeleteCalibrationResultTask, "function");
+  });
+});
+
+class FastMockTransferCalibrationResultTask extends MockTransferCalibrationResultTask {
+  protected override async onExec(_params: ValueMap, _context?: ValueMap): Promise<ValueMap> {
+    return {
+      done: true,
+      success: true,
+      bytesTransferred: 0,
+      localChecksum: "",
+      remoteChecksum: "",
+      integrityVerified: true,
+    };
+  }
+}
+
+class FastMockDeployCalibrationResultTask extends MockDeployCalibrationResultTask {
+  protected override async onExec(_params: ValueMap): Promise<ValueMap> {
+    return { done: true, success: true, stdout: "", stderr: "", exitCode: 0 };
+  }
+}
+
+describe("Deploy Calibration Result tasks - Flow Integration", () => {
+  it("TC-UNIT-DEPLOY-CALIB-009: should transfer then deploy and complete", async () => {
+    const registry = new ResolverRegistry();
+    registry.register(
+      "TransferCalibrationResultTask",
+      FastMockTransferCalibrationResultTask as unknown as TaskResolverClass
+    );
+    registry.register(
+      "DeployCalibrationResultTask",
+      FastMockDeployCalibrationResultTask as unknown as TaskResolverClass
+    );
+
+    const objStore = new InMemoryObjectStore() as unknown as import("./services/objectStore.js").ObjectStore;
+    const sse = new SpySseManager() as unknown as SseManager;
+    const testEngine = new TaskFlowEngine(objStore, sse, registry);
+
+    const deployDag: FlowSpec = {
+      tasks: {
+        transfer: {
+          requires: ["robotIp", "robotPort", "artifactId"],
+          provides: ["transfer_done"],
+          resolver: {
+            name: "TransferCalibrationResultTask",
+            params: {
+              robotIp: "robotIp",
+              robotPort: "robotPort",
+              artifactId: "artifactId",
+            },
+            results: { done: "transfer_done" },
+          },
+        },
+        deploy: {
+          requires: ["robotIp", "robotPort", "transfer_done"],
+          provides: ["deploy_done"],
+          resolver: {
+            name: "DeployCalibrationResultTask",
+            params: {
+              robotIp: "robotIp",
+              robotPort: "robotPort",
+            },
+            results: { done: "deploy_done" },
+          },
+        },
+      },
+    };
+
+    const summary = await testEngine.createFlow("internal", deployDag, {
+      robotIp: "192.168.1.10",
+      robotPort: 22,
+      artifactId: "artifact-1",
+    });
+
+    await waitForFlowComplete(testEngine, summary.id);
+
+    const flow = testEngine.getFlow(summary.id);
+    assert.ok(flow);
+    assert.equal(flow.state, "COMPLETED");
+    assert.equal(flow.taskStates["transfer"], "COMPLETED");
+    assert.equal(flow.taskStates["deploy"], "COMPLETED");
+    const deployResult = flow.taskResults!["deploy"] as Record<string, unknown>;
+    assert.equal(deployResult.done, true);
     testEngine.destroy();
   });
 });

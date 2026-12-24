@@ -85,6 +85,17 @@ export {
   buildCalibrationArchiveFileName,
 } from "./real/backupCalibrationResultTask.js";
 export { MockBackupCalibrationResultTask } from "./mock/mockBackupCalibrationResultTask.js";
+export { TransferCalibrationResultTask } from "./real/transferCalibrationResultTask.js";
+export { MockTransferCalibrationResultTask } from "./mock/mockTransferCalibrationResultTask.js";
+export {
+  DeployCalibrationResultTask,
+  CALIBRATION_RESULT_PACKAGE_PATH,
+  CALIBRATION_RESULT_EXTRACT_DIR,
+  CALIBRATION_RESULT_DEPLOY_DIR,
+} from "./real/deployCalibrationResultTask.js";
+export { MockDeployCalibrationResultTask } from "./mock/mockDeployCalibrationResultTask.js";
+export { DeleteCalibrationResultTask } from "./real/deleteCalibrationResultTask.js";
+export { MockDeleteCalibrationResultTask } from "./mock/mockDeleteCalibrationResultTask.js";
 export { TransferAppletEngineConfigTask } from "./real/transferAppletEngineConfigTask.js";
 export { MockTransferAppletEngineConfigTask } from "./mock/mockTransferAppletEngineConfigTask.js";
 export { DeployAppletEngineConfigTask } from "./real/deployAppletEngineConfigTask.js";
