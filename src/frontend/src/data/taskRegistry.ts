@@ -426,6 +426,77 @@ const UPDATE_ALGORITHM_CONFIG_ERROR_DAG: DagDefinition = {
   },
 };
 
+const UPDATE_VRS_CONFIG_DAG: DagDefinition = {
+  tasks: {
+    transfer: {
+      requires: ["robotIp", "robotPort", "artifactId"],
+      resolver: {
+        name: "TransferVrsConfigTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+          artifactId: "artifactId",
+        },
+        results: { done: "transfer_done" },
+      },
+      provides: ["transfer_done"],
+    },
+    update_config: {
+      requires: ["robotIp", "robotPort", "transfer_done"],
+      resolver: {
+        name: "UpdateVrsConfigTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "update_done" },
+      },
+      provides: ["update_done"],
+    },
+    restart_service: {
+      requires: ["robotIp", "robotPort", "update_done"],
+      resolver: {
+        name: "RestartVrsServiceTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "restart_done" },
+      },
+      provides: ["restart_done"],
+    },
+    delete_package: {
+      requires: ["robotIp", "robotPort", "restart_done"],
+      resolver: {
+        name: "DeleteVrsConfigTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "delete_done" },
+      },
+      provides: ["delete_done"],
+    },
+  },
+};
+
+const UPDATE_VRS_CONFIG_ERROR_DAG: DagDefinition = {
+  tasks: {
+    error_cleanup: {
+      requires: ["robotIp", "robotPort"],
+      resolver: {
+        name: "DeleteVrsConfigTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "error_cleanup_done" },
+      },
+      provides: ["error_cleanup_done"],
+    },
+  },
+};
+
 const UPDATE_IOT_GATEWAY_CONFIG_DAG: DagDefinition = {
   tasks: {
     transfer_config: {
@@ -1715,6 +1786,27 @@ export const TASK_REGISTRY: TaskRegistry = {
         artifactId: {
           type: "artifact",
           label: "Algorithm config package",
+          required: true,
+        },
+      },
+    },
+    {
+      type: "update-vrs-config",
+      name: "Update VRS Config",
+      description:
+        "Update the VRS config package on selected robots, deploy it to /opt/cosmos/usr/vrs, and restart cosmos-vrs.service.",
+      robotSelection: {
+        mode: "multiple",
+        description:
+          "Select one or more target robots to update the VRS config.",
+      },
+      dag: UPDATE_VRS_CONFIG_DAG,
+      expectedResults: ["delete_done"],
+      errorDag: UPDATE_VRS_CONFIG_ERROR_DAG,
+      params: {
+        artifactId: {
+          type: "artifact",
+          label: "VRS config package",
           required: true,
         },
       },

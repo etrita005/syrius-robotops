@@ -123,8 +123,8 @@ test.describe("Task Management", () => {
     const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
 
-    // All 23 multi-robot task types should show "Multiple robots" (after Deploy Calibration Result was added)
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    // All 24 multi-robot task types should show "Multiple robots"
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
 
     // Verify the single-robot task type is present
     await expect(modal.getByText("Robot selection: Single robot")).toBeVisible();
@@ -263,8 +263,8 @@ test.describe("Task Management", () => {
     const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
 
-    // All 23 multi-robot task types should show "Multiple robots" (after Deploy Calibration Result was added)
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    // All 24 multi-robot task types should show "Multiple robots"
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
   });
 
   test("TC-E2E-TASK-013: Update IoT Gateway Config leads to multi-robot step 2", async ({
@@ -627,7 +627,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install App")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
   });
 
   test("TC-E2E-TASK-020: Install App leads to multi-robot step 2 then params step", async ({
@@ -692,7 +692,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Upgrade Alpha1.9 Movebase")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
   });
 
   test("TC-E2E-A19MB-002: Upgrade Alpha1.9 Movebase shows multi-robot selection", async ({
@@ -746,7 +746,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install Dragonball3 firmware")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
   });
 
   test("TC-E2E-DB3-003: Install Dragonball3 firmware leads to multi-robot step 2", async ({
@@ -838,7 +838,7 @@ test.describe("Install Deb Package", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install Deb Package", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
   });
 
   test("TC-E2E-DEB-003: Install Deb Package leads to robot selection and params step", async ({
@@ -933,7 +933,7 @@ test.describe("Update Algorithm Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Update Algorithm Config", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
   });
 
   test("TC-E2E-UAC-002: Update Algorithm Config selection leads to multi-robot step 2", async ({
@@ -1009,6 +1009,160 @@ test.describe("Update Algorithm Config", () => {
   });
 });
 
+test.describe("Update VRS Config", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let solutionId: string;
+  let artifactId: string;
+  let artifactFileName: string;
+  let artifactFilePath: string;
+
+  test.beforeAll(async ({ apiURL }) => {
+    const meta = await createSolutionViaAPI(apiURL, "VRS Config Test Solution", "E2E VRS config test");
+    solutionId = meta.id;
+    await addRobotViaAPI(apiURL, solutionId, "192.168.1.10");
+    await addRobotViaAPI(apiURL, solutionId, "192.168.1.11");
+
+    artifactFileName = `e2e-vrs-config-${randomUUID()}.zip`;
+    artifactFilePath = join(tmpdir(), artifactFileName);
+    await writeFile(artifactFilePath, "e2e dummy vrs config package");
+    const uploaded = await uploadArtifactViaAPI(apiURL, artifactFilePath, ["e2e-vrs-config"]);
+    artifactId = uploaded.artifact.id;
+  });
+
+  test.afterAll(async ({ apiURL }) => {
+    await deleteSolutionViaAPI(apiURL, solutionId).catch(() => {});
+    if (artifactId) {
+      await fetch(`${apiURL}/api/artifacts/${artifactId}`, { method: "DELETE" }).catch(() => {});
+    }
+    if (artifactFilePath) {
+      await unlink(artifactFilePath).catch(() => {});
+    }
+  });
+
+  test("TC-E2E-VRS-001: Update VRS Config task type is visible in the create modal", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "VRS Config Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await expect(modal.getByText("Update VRS Config", { exact: true })).toBeVisible();
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
+  });
+
+  test("TC-E2E-VRS-002: Update VRS Config selection leads to multi-robot step 2", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "VRS Config Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await modal.getByText("Update VRS Config", { exact: true }).click();
+    await appPage.waitForTimeout(300);
+
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await expect(modal.getByLabel("Select all robots")).toBeVisible();
+    await expect(modal.getByLabel("Select 192.168.1.10")).toBeVisible();
+    await expect(modal.getByLabel("Select 192.168.1.11")).toBeVisible();
+  });
+
+  test("TC-E2E-VRS-003: Update VRS Config params step shows the VRS config package field", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "VRS Config Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await modal.getByText("Update VRS Config", { exact: true }).click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(300);
+
+    await modal.getByLabel("Select 192.168.1.10").check();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await expect(modal.getByText("VRS config package")).toBeVisible();
+  });
+
+  test("TC-E2E-VRS-004: Existing task types remain visible alongside Update VRS Config", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "VRS Config Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await expect(modal.getByText("Upgrade BUP")).toBeVisible();
+    await expect(modal.getByText("Movebase Disk Cleanup")).toBeVisible();
+    await expect(modal.getByText("Upgrade Movebase")).toBeVisible();
+    await expect(modal.getByText("Apply Alpha2 Map")).toBeVisible();
+    await expect(modal.getByText("Update IoT Gateway Config")).toBeVisible();
+    await expect(modal.getByText("Download Alpha2 Map")).toBeVisible();
+    await expect(modal.getByText("Deploy AppletEngine Config")).toBeVisible();
+    await expect(modal.getByText("Install App")).toBeVisible();
+    await expect(modal.getByText("Install Deb Package", { exact: true })).toBeVisible();
+    await expect(modal.getByText("Deploy GGR3 Config")).toBeVisible();
+    await expect(modal.getByText("Update Algorithm Config", { exact: true })).toBeVisible();
+    await expect(modal.getByText("Update VRS Config", { exact: true })).toBeVisible();
+  });
+
+  test("TC-E2E-VRS-005: Update VRS Config mock flow completes", async ({ appPage }) => {
+    await openSolutionInWorkspace(appPage, "VRS Config Test Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await modal.getByText("Update VRS Config", { exact: true }).click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByLabel("Select 192.168.1.10").check();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByPlaceholder("Search artifacts...").fill(artifactFileName);
+    await expect(modal.getByText(artifactFileName)).toBeVisible({ timeout: 5000 });
+    await modal.getByText(artifactFileName).click();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByRole("button", { name: "Create" }).click();
+    await appPage.waitForTimeout(1000);
+
+    const taskRow = appPage.locator("tr").filter({ hasText: "Update VRS Config" });
+    await expect(taskRow).toHaveCount(1, { timeout: 15000 });
+    await expect(taskRow.first()).toContainText("Success", { timeout: 30000 });
+  });
+});
+
 test.describe("Blackbox Log Collection", () => {
   test.describe.configure({ mode: "serial" });
 
@@ -1038,7 +1192,7 @@ test.describe("Blackbox Log Collection", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Collect BlackBox Logs")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
   });
 
   test("TC-E2E-BBL-002: full wizard flow completes and result details show the S3 link", async ({
@@ -1317,7 +1471,7 @@ test.describe("Robot Power Tasks", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Shutdown Robots", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
 
     await modal.getByText("Shutdown Robots", { exact: true }).click();
     await appPage.waitForTimeout(300);
@@ -1419,7 +1573,7 @@ test.describe("Set Charging Thresholds Tasks", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Set Charging Thresholds", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
 
     await modal.getByText("Set Charging Thresholds", { exact: true }).click();
     await appPage.waitForTimeout(300);
@@ -1550,7 +1704,7 @@ test.describe("Backup Calibration Result", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Backup Calibration Result")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
 
     // Close modal to avoid stale state in next test
     await appPage.keyboard.press("Escape");
@@ -1739,7 +1893,7 @@ test.describe("Deploy Calibration Result", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Deploy Calibration Result", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(23);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(24);
 
     // Close modal to avoid stale state in next test
     await appPage.keyboard.press("Escape");
