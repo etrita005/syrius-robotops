@@ -20,7 +20,7 @@
 
 ### 1.4 关联用例维护
 
-合并 `Deploy Calibration Result` 与 `Update VRS Config` 两个新增多机器人任务类型后，多机器人任务类型总数为 24。E2E 用例中所有 `Robot selection: Multiple robots` 的计数断言（共 13 处）统一为 `toHaveCount(24)`，包括 `TC-E2E-TASK-007`、`TC-E2E-TASK-012`、`TC-E2E-TASK-019`、`TC-E2E-A19MB-001`、`TC-E2E-DB3-002`、`TC-E2E-DEB-002`、`TC-E2E-UAC-001`、`TC-E2E-BBL-001`、`TC-E2E-TASK-022`、`TC-E2E-STH-001`、`TC-E2E-BACKUP-CALIB-001` 以及新增的 `TC-E2E-VRS-001`、`TC-E2E-DEPLOY-CALIB-001`。
+合并 `Deploy Calibration Result`、`Update VRS Config` 与 `Update Flagfile Config` 三个新增多机器人任务类型后，多机器人任务类型总数为 25。E2E 用例中所有 `Robot selection: Multiple robots` 的计数断言统一为 `toHaveCount(25)`，包括 `TC-E2E-TASK-007`、`TC-E2E-TASK-012`、`TC-E2E-TASK-019`、`TC-E2E-A19MB-001`、`TC-E2E-DB3-002`、`TC-E2E-DEB-002`、`TC-E2E-UAC-001`、`TC-E2E-BBL-001`、`TC-E2E-TASK-022`、`TC-E2E-STH-001`、`TC-E2E-BACKUP-CALIB-001`、`TC-E2E-DEPLOY-CALIB-001`、新增的 `TC-E2E-VRS-001` 和 `TC-E2E-FFC-001`。
 
 ---
 
@@ -109,7 +109,7 @@
 | 优先级 | 高 |
 | 前置条件 | 解决方案中至少有 2 台机器人；进入「Tasks → Create」 |
 | 步骤 | 打开 CreateTaskModal，留在 Type 步骤 |
-| 预期 | 看到任务卡片 `Update VRS Config`，卡片显示 `Robot selection: Multiple robots`，且多机器人任务计数为 23。 |
+| 预期 | 看到任务卡片 `Update VRS Config`，卡片显示 `Robot selection: Multiple robots`，且多机器人任务计数为 25。 |
 
 ### TC-E2E-VRS-002：Update VRS Config 走到 Robots 步骤
 

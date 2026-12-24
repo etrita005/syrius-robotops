@@ -1307,6 +1307,12 @@ import {
   MockUpdateVrsConfigTask,
   MockRestartVrsServiceTask,
   MockDeleteVrsConfigTask,
+  TransferFlagfileConfigTask,
+  UpdateFlagfileConfigTask,
+  DeleteFlagfileConfigTask,
+  MockTransferFlagfileConfigTask,
+  MockUpdateFlagfileConfigTask,
+  MockDeleteFlagfileConfigTask,
 } from "./tasks/index.js";
 import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir as osTmpdir } from "node:os";
@@ -2003,6 +2009,44 @@ class TestableTransferVrsConfigTask extends TransferVrsConfigTask {
   }
 }
 
+class TestableUpdateFlagfileConfigTask extends UpdateFlagfileConfigTask {
+  public command(params: ValueMap = {}): string {
+    return this.getSshCommand(params);
+  }
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+class TestableDeleteFlagfileConfigTask extends DeleteFlagfileConfigTask {
+  public command(params: ValueMap = {}): string {
+    return this.getSshCommand(params);
+  }
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+class TestableTransferFlagfileConfigTask extends TransferFlagfileConfigTask {
+  public lastSeenLocalFilePath: string | undefined;
+  public superCalled = false;
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+  public stubbedSuperOnExec(params: ValueMap): ValueMap {
+    this.superCalled = true;
+    this.lastSeenLocalFilePath = params.localFilePath as string;
+    return {
+      done: true,
+      success: true,
+      bytesTransferred: 0,
+      localChecksum: "",
+      remoteChecksum: "",
+      integrityVerified: true,
+    };
+  }
+}
+
 function installTransferVrsConfigStub(): () => void {
   const parentProto = Object.getPrototypeOf(TransferVrsConfigTask.prototype) as {
     onExec: (params: ValueMap, context?: ValueMap) => Promise<ValueMap>;
@@ -2014,6 +2058,26 @@ function installTransferVrsConfigStub(): () => void {
     context?: ValueMap
   ) {
     if (this instanceof TestableTransferVrsConfigTask) {
+      return this.stubbedSuperOnExec(params);
+    }
+    return original.call(this, params, context);
+  };
+  return () => {
+    parentProto.onExec = original;
+  };
+}
+
+function installTransferFlagfileConfigStub(): () => void {
+  const parentProto = Object.getPrototypeOf(TransferFlagfileConfigTask.prototype) as {
+    onExec: (params: ValueMap, context?: ValueMap) => Promise<ValueMap>;
+  };
+  const original = parentProto.onExec;
+  parentProto.onExec = async function (
+    this: TestableTransferFlagfileConfigTask | object,
+    params: ValueMap,
+    context?: ValueMap
+  ) {
+    if (this instanceof TestableTransferFlagfileConfigTask) {
       return this.stubbedSuperOnExec(params);
     }
     return original.call(this, params, context);
@@ -2203,6 +2267,166 @@ describe("Update VRS Config tasks", () => {
 
     const custom = task.params({ robotIp: "192.168.1.10", commandTimeout: 240000 });
     assert.equal(custom.commandTimeout, 240000);
+  });
+});
+
+describe("Update Flagfile Config tasks", () => {
+  let restoreTransferStub: (() => void) | undefined;
+
+  beforeEach(() => {
+    restoreTransferStub = installTransferFlagfileConfigStub();
+  });
+
+  afterEach(() => {
+    restoreTransferStub?.();
+    restoreTransferStub = undefined;
+  });
+
+  it("TC-FFC-001: UpdateFlagfileConfigTask stages unzip, skips source symlinks, and copies through existing symlinks with sudo", () => {
+    const task = new TestableUpdateFlagfileConfigTask();
+    const cmd = task.command({});
+
+    const fragments = [
+      "rm -rf /tmp/flagfile_config_extract",
+      "mkdir -p /tmp/flagfile_config_extract",
+      "unzip -o /tmp/flagfile_config_package.zip -d /tmp/flagfile_config_extract",
+      "find /tmp/flagfile_config_extract -type l -delete",
+      "cp -R /tmp/flagfile_config_extract/. /opt/cosmos/etc/rdconf/",
+      "rm -rf /tmp/flagfile_config_extract",
+      "chown -R cosmos:cosmos /opt/cosmos/etc/rdconf/destiny_box",
+    ];
+    let cursor = 0;
+    for (const f of fragments) {
+      const idx = cmd.indexOf(f, cursor);
+      assert.ok(idx !== -1, `fragment missing or out of order: ${f}`);
+      cursor = idx + f.length;
+    }
+
+    // Negative assertion: must NOT extract directly into rdconf, because
+    // unzip -o replaces existing symlinks under destiny_box with regular files.
+    assert.equal(
+      cmd.includes("unzip -o /tmp/flagfile_config_package.zip -d /opt/cosmos/etc/rdconf"),
+      false,
+      "Must not unzip directly into /opt/cosmos/etc/rdconf (would replace symlinks)"
+    );
+
+    // Negative assertion: must NOT extract directly into destiny_box
+    // (that would create destiny_box/destiny_box).
+    assert.equal(
+      cmd.includes("-d /opt/cosmos/etc/rdconf/destiny_box"),
+      false,
+      "Must not extract directly into the destiny_box directory"
+    );
+
+    // Negative assertion: must NOT clear the target directory before extraction.
+    assert.equal(
+      cmd.includes("rm -rf /opt/cosmos/etc/rdconf"),
+      false,
+      "Target config directory must not be cleared before extraction"
+    );
+
+    // Negative assertion: must NOT restart any service or reboot the robot.
+    assert.equal(
+      cmd.includes("systemctl"),
+      false,
+      "Update Flagfile Config must not restart any service"
+    );
+    assert.equal(
+      cmd.includes(" reboot"),
+      false,
+      "Update Flagfile Config must not reboot the robot"
+    );
+
+    const built = task.params({ robotIp: "192.168.1.10" });
+    assert.equal(built.sudo, true);
+    assert.equal(built.commandTimeout, 60000);
+    assert.equal(built.retryCount, 1);
+  });
+
+  it("TC-FFC-002: DeleteFlagfileConfigTask returns the cleanup command and forces sudo", () => {
+    const task = new TestableDeleteFlagfileConfigTask();
+    const cmd = task.command({});
+    assert.equal(cmd, "rm -f /tmp/flagfile_config_package.zip");
+    const built = task.params({ robotIp: "192.168.1.10" });
+    assert.equal(built.sudo, true);
+  });
+
+  it("TC-FFC-003: TransferFlagfileConfigTask hardcodes the remote target path", () => {
+    const task = new TestableTransferFlagfileConfigTask();
+    const built = task.params({
+      robotIp: "192.168.1.10",
+      localFilePath: "/tmp/x.zip",
+    });
+    assert.equal(built.remoteFilePath, "/tmp/flagfile_config_package.zip");
+    assert.equal(built.sudo, true);
+  });
+
+  it("TC-FFC-004: TransferFlagfileConfigTask resolves artifact via getArtifactPath and forwards localFilePath", async () => {
+    const task = new TestableTransferFlagfileConfigTask();
+    const tmpDir = mkdtempSync(pathJoin(osTmpdir(), "ffc-getpath-"));
+    const stubArtifactPath = pathJoin(tmpDir, "flagfile_config_package.zip");
+    writeFileSync(stubArtifactPath, "stub-zip-content");
+    let receivedArtifactId: string | undefined;
+    const artifactService = {
+      async getArtifactPath(artifactId: string): Promise<string> {
+        receivedArtifactId = artifactId;
+        return stubArtifactPath;
+      },
+    };
+
+    const result = await task.exec(
+      { robotIp: "192.168.1.10", artifactId: "art-ffc-1" },
+      { artifactService }
+    );
+
+    assert.equal(result.success, true);
+    assert.equal(task.superCalled, true, "super.onExec should be invoked");
+    assert.equal(receivedArtifactId, "art-ffc-1");
+    assert.equal(
+      task.lastSeenLocalFilePath,
+      stubArtifactPath,
+      "localFilePath should equal the path returned by getArtifactPath"
+    );
+  });
+
+  it("TC-FFC-005: TransferFlagfileConfigTask falls through to super when artifactId/service is absent", async () => {
+    const task = new TestableTransferFlagfileConfigTask();
+    const tmpDir = mkdtempSync(pathJoin(osTmpdir(), "ffc-fallthrough-"));
+    const localFilePath = pathJoin(tmpDir, "x.zip");
+    writeFileSync(localFilePath, "stub");
+
+    const result = await task.exec({
+      robotIp: "192.168.1.10",
+      localFilePath,
+    });
+
+    assert.equal(result.success, true);
+    assert.equal(task.superCalled, true);
+    assert.equal(task.lastSeenLocalFilePath, localFilePath);
+  });
+
+  it("TC-FFC-006: Mock Update Flagfile Config tasks return success quickly", async () => {
+    const transferMock = new MockTransferFlagfileConfigTask();
+    const updateMock = new MockUpdateFlagfileConfigTask();
+    const deleteMock = new MockDeleteFlagfileConfigTask();
+
+    const [t, u, x] = await Promise.all([
+      transferMock.exec({ robotIp: "192.168.1.10", artifactId: "a" }),
+      updateMock.exec({ robotIp: "192.168.1.10" }),
+      deleteMock.exec({ robotIp: "192.168.1.10" }),
+    ]);
+    assert.equal(t.success, true);
+    assert.equal(u.success, true);
+    assert.equal(x.success, true);
+  });
+
+  it("TC-FFC-007: tasks/index.ts exports all six Update Flagfile Config task classes", () => {
+    assert.equal(typeof TransferFlagfileConfigTask, "function");
+    assert.equal(typeof UpdateFlagfileConfigTask, "function");
+    assert.equal(typeof DeleteFlagfileConfigTask, "function");
+    assert.equal(typeof MockTransferFlagfileConfigTask, "function");
+    assert.equal(typeof MockUpdateFlagfileConfigTask, "function");
+    assert.equal(typeof MockDeleteFlagfileConfigTask, "function");
   });
 });
 
