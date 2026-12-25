@@ -1856,3 +1856,122 @@ Same as `SshCommandTask`.
 
 - Command: `rm -rf /tmp/formal_zone_package.zip /tmp/formal_zone`
 - Mock counterpart: `MockDeleteCalibrationResultTask` logs, sleeps ~1 s, and returns success.
+
+---
+
+## 56. TransferVrsConfigTask
+
+### Overview
+
+Resolves the VRS config artifact storage path from the artifact service and uploads the zip to the robot's `/tmp` directory via SFTP. Used as the `transfer` step of the Update VRS Config flow.
+
+### Input Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `artifactId` | `string` | (optional) | Artifact ID to resolve and transfer |
+
+Inherits all from `SshFileTransferTask`. `sudo` forced to `true`, `remoteFilePath` hardcoded.
+
+### Context Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `artifactService` | `{ getArtifactPath(id): Promise<string> }` | Service to resolve artifact storage path |
+
+### Output Parameters
+
+Same as `SshFileTransferTask`.
+
+### Notes
+
+- Hardcoded remote path: `/tmp/vrs_config_package.zip`
+- Uses `artifactService.getArtifactPath(artifactId)` to resolve the local file path directly
+- If `artifactId` or `artifactService` is absent, falls through to `super.onExec()` directly
+- Implementation mirrors `TransferAlgorithmConfigTask`
+- Mock variant (`MockTransferVrsConfigTask`) sleeps ~3 s and returns a successful transfer result without connecting to a robot
+
+---
+
+## 57. UpdateVrsConfigTask
+
+### Overview
+
+Extracts the uploaded VRS config zip into `/opt/cosmos/usr` so that the archive's top-level `vrs` folder is deployed to `/opt/cosmos/usr/vrs`, then fixes ownership per subdirectory to match the robot's original layout. Used as the `update_config` step of the Update VRS Config flow.
+
+### Input Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `commandTimeout` | `number` | `60000` (1 min) | Override for config extraction + ownership fix |
+
+Inherits all from `SshCommandTask`. `sudo` forced to `true`, `retryCount` is forced to `1` because the command mutates remote state, so it must not be retried without rerunning transfer.
+
+### Output Parameters
+
+Same as `SshCommandTask`.
+
+### Notes
+
+- Hardcoded 4-step command joined by `&&`:
+  1. `unzip -o /tmp/vrs_config_package.zip -d /opt/cosmos/usr` — the zip root contains the `vrs` folder, so the extraction root is the parent `/opt/cosmos/usr` directory; same-named files are overwritten
+  2. `chown root:root /opt/cosmos/usr/vrs` — non-recursive; only the top-level `vrs` directory stays `root:root`
+  3. `chown -R cosmos:cosmos /opt/cosmos/usr/vrs/behavior` — the VRS systemd unit runs with `User=cosmos`, so `behavior` and its XML files must remain readable by `cosmos`
+  4. `chown -R root:root /opt/cosmos/usr/vrs/device` — `device` stays `root:root`
+- **Must NOT** run `chown -R root:root /opt/cosmos/usr/vrs`: recursively changing `behavior` to `root:root` makes it unreadable for the `cosmos` service user (mode `750`), causing VRS to abort on startup (`BT::RuntimeError: Error parsing the XML ... active_safety_disable.xml`) and crash-loop.
+- Does **not** restart the service itself; `RestartVrsServiceTask` handles `systemctl restart cosmos-vrs.service` in a separate DAG node with a longer timeout.
+- Does **not** clear `/opt/cosmos/usr/vrs` first: files outside the zip's content set remain untouched
+- Does **not** reboot the robot
+- The temporary zip is removed by `DeleteVrsConfigTask` after a successful update (or by the errorDag on failure)
+- Mock variant (`MockUpdateVrsConfigTask`) logs, sleeps ~5 s, and returns a successful SSH-style result without connecting to a robot
+
+---
+
+## 58. RestartVrsServiceTask
+
+### Overview
+
+Restarts `cosmos-vrs.service` on the robot and verifies the service is active afterwards. Used as the dedicated `restart_service` step of the Update VRS Config flow, between `update_config` and `delete_package`.
+
+### Input Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `commandTimeout` | `number` | `180000` (3 min) | Override for service restart + liveness probe |
+
+Inherits all from `SshCommandTask`. `sudo` forced to `true`, `retryCount` is forced to `1` to avoid triggering repeated restarts of a stateful robot service.
+
+### Output Parameters
+
+Same as `SshCommandTask`.
+
+### Notes
+
+- Hardcoded command joined by `&&`:
+  `systemctl restart cosmos-vrs.service && sleep 2 && systemctl is-active --quiet cosmos-vrs.service`
+- The default `180000` ms timeout covers systemd's stop timeout (`TimeoutStopUSec=1min 30s`) when VRS does not exit gracefully, plus the subsequent start. With the previous `60000` ms shared timeout, `systemctl restart` was killed by the task timeout while systemd was still stopping the old VRS process.
+- `systemctl is-active --quiet` verifies VRS is actually active after the restart; an inactive/crash-looping service fails the task instead of reporting success.
+- Mock variant (`MockRestartVrsServiceTask`) logs, sleeps ~1 s, and returns a successful SSH-style result without connecting to a robot
+
+---
+
+## 59. DeleteVrsConfigTask
+
+### Overview
+
+Deletes the transferred VRS config zip (`/tmp/vrs_config_package.zip`) on the remote robot. Used as the success-flow cleanup step and the errorDag cleanup step of the Update VRS Config flow.
+
+### Input Parameters
+
+Inherits all from `SshCommandTask`. No additional parameters. `sudo` forced to `true`.
+
+### Output Parameters
+
+Same as `SshCommandTask`.
+
+### Notes
+
+- Hardcoded command: `rm -f /tmp/vrs_config_package.zip`
+- Uses `-f` (force) to silently ignore a missing file, keeping the cleanup idempotent
+- Implementation mirrors `DeleteAlgorithmConfigTask`
+- Mock variant (`MockDeleteVrsConfigTask`) sleeps ~1 s and returns success

@@ -1298,6 +1298,16 @@ import {
   MockUpdateAlgorithmConfigTask,
   MockDeleteAlgorithmConfigTask,
 } from "./tasks/index.js";
+import {
+  TransferVrsConfigTask,
+  UpdateVrsConfigTask,
+  RestartVrsServiceTask,
+  DeleteVrsConfigTask,
+  MockTransferVrsConfigTask,
+  MockUpdateVrsConfigTask,
+  MockRestartVrsServiceTask,
+  MockDeleteVrsConfigTask,
+} from "./tasks/index.js";
 import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir as osTmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
@@ -1943,6 +1953,256 @@ describe("Update Algorithm Config tasks", () => {
     assert.equal(typeof MockTransferAlgorithmConfigTask, "function");
     assert.equal(typeof MockUpdateAlgorithmConfigTask, "function");
     assert.equal(typeof MockDeleteAlgorithmConfigTask, "function");
+  });
+});
+
+class TestableUpdateVrsConfigTask extends UpdateVrsConfigTask {
+  public command(params: ValueMap = {}): string {
+    return this.getSshCommand(params);
+  }
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+class TestableRestartVrsServiceTask extends RestartVrsServiceTask {
+  public command(params: ValueMap = {}): string {
+    return this.getSshCommand(params);
+  }
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+class TestableDeleteVrsConfigTask extends DeleteVrsConfigTask {
+  public command(params: ValueMap = {}): string {
+    return this.getSshCommand(params);
+  }
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+class TestableTransferVrsConfigTask extends TransferVrsConfigTask {
+  public lastSeenLocalFilePath: string | undefined;
+  public superCalled = false;
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+  public stubbedSuperOnExec(params: ValueMap): ValueMap {
+    this.superCalled = true;
+    this.lastSeenLocalFilePath = params.localFilePath as string;
+    return {
+      done: true,
+      success: true,
+      bytesTransferred: 0,
+      localChecksum: "",
+      remoteChecksum: "",
+      integrityVerified: true,
+    };
+  }
+}
+
+function installTransferVrsConfigStub(): () => void {
+  const parentProto = Object.getPrototypeOf(TransferVrsConfigTask.prototype) as {
+    onExec: (params: ValueMap, context?: ValueMap) => Promise<ValueMap>;
+  };
+  const original = parentProto.onExec;
+  parentProto.onExec = async function (
+    this: TestableTransferVrsConfigTask | object,
+    params: ValueMap,
+    context?: ValueMap
+  ) {
+    if (this instanceof TestableTransferVrsConfigTask) {
+      return this.stubbedSuperOnExec(params);
+    }
+    return original.call(this, params, context);
+  };
+  return () => {
+    parentProto.onExec = original;
+  };
+}
+
+describe("Update VRS Config tasks", () => {
+  let restoreTransferStub: (() => void) | undefined;
+
+  beforeEach(() => {
+    restoreTransferStub = installTransferVrsConfigStub();
+  });
+
+  afterEach(() => {
+    restoreTransferStub?.();
+    restoreTransferStub = undefined;
+  });
+
+  it("TC-VRS-001: UpdateVrsConfigTask builds the unzip + ownership command with sudo", () => {
+    const task = new TestableUpdateVrsConfigTask();
+    const cmd = task.command({});
+
+    const fragments = [
+      "unzip -o /tmp/vrs_config_package.zip -d /opt/cosmos/usr",
+      "chown root:root /opt/cosmos/usr/vrs",
+      "chown -R cosmos:cosmos /opt/cosmos/usr/vrs/behavior",
+      "chown -R root:root /opt/cosmos/usr/vrs/device",
+    ];
+    let cursor = 0;
+    for (const f of fragments) {
+      const idx = cmd.indexOf(f, cursor);
+      assert.ok(idx !== -1, `fragment missing or out of order: ${f}`);
+      cursor = idx + f.length;
+    }
+
+    // Negative assertion: the vrs top-level directory itself stays root:root,
+    // but ownership MUST NOT be applied recursively to the whole vrs tree,
+    // otherwise behavior (which the cosmos service user must read) breaks.
+    const segments = cmd.split(" && ");
+    assert.equal(
+      segments.includes("chown -R root:root /opt/cosmos/usr/vrs"),
+      false,
+      "Must not recursively chown the whole vrs directory to root:root"
+    );
+
+    // Negative assertion: service restart is handled by RestartVrsServiceTask.
+    assert.equal(
+      cmd.includes("systemctl restart"),
+      false,
+      "UpdateVrsConfigTask must not restart the service directly"
+    );
+
+    // Negative assertion: must NOT extract directly into the vrs directory
+    // (the zip already contains a top-level vrs folder).
+    assert.equal(
+      cmd.includes("-d /opt/cosmos/usr/vrs"),
+      false,
+      "Must not extract directly into the vrs directory"
+    );
+
+    // Negative assertion: must NOT clear the deploy directory before extraction.
+    assert.equal(
+      cmd.includes("rm -rf /opt/cosmos/usr"),
+      false,
+      "Target deploy directory must not be cleared before extraction"
+    );
+
+    // Negative assertion: must NOT reboot the robot.
+    assert.equal(
+      cmd.includes(" reboot"),
+      false,
+      "Update VRS Config must not reboot the robot"
+    );
+
+    const built = task.params({ robotIp: "192.168.1.10" });
+    assert.equal(built.sudo, true);
+    assert.equal(built.commandTimeout, 60000);
+    assert.equal(built.retryCount, 1);
+  });
+
+  it("TC-VRS-002: DeleteVrsConfigTask returns the cleanup command and forces sudo", () => {
+    const task = new TestableDeleteVrsConfigTask();
+    const cmd = task.command({});
+    assert.equal(cmd, "rm -f /tmp/vrs_config_package.zip");
+    const built = task.params({ robotIp: "192.168.1.10" });
+    assert.equal(built.sudo, true);
+  });
+
+  it("TC-VRS-003: TransferVrsConfigTask hardcodes the remote target path", () => {
+    const task = new TestableTransferVrsConfigTask();
+    const built = task.params({
+      robotIp: "192.168.1.10",
+      localFilePath: "/tmp/x.zip",
+    });
+    assert.equal(built.remoteFilePath, "/tmp/vrs_config_package.zip");
+    assert.equal(built.sudo, true);
+  });
+
+  it("TC-VRS-004: TransferVrsConfigTask resolves artifact via getArtifactPath and forwards localFilePath", async () => {
+    const task = new TestableTransferVrsConfigTask();
+    const tmpDir = mkdtempSync(pathJoin(osTmpdir(), "vrs-getpath-"));
+    const stubArtifactPath = pathJoin(tmpDir, "vrs_config_package.zip");
+    writeFileSync(stubArtifactPath, "stub-zip-content");
+    let receivedArtifactId: string | undefined;
+    const artifactService = {
+      async getArtifactPath(artifactId: string): Promise<string> {
+        receivedArtifactId = artifactId;
+        return stubArtifactPath;
+      },
+    };
+
+    const result = await task.exec(
+      { robotIp: "192.168.1.10", artifactId: "art-vrs-1" },
+      { artifactService }
+    );
+
+    assert.equal(result.success, true);
+    assert.equal(task.superCalled, true, "super.onExec should be invoked");
+    assert.equal(receivedArtifactId, "art-vrs-1");
+    assert.equal(
+      task.lastSeenLocalFilePath,
+      stubArtifactPath,
+      "localFilePath should equal the path returned by getArtifactPath"
+    );
+  });
+
+  it("TC-VRS-005: TransferVrsConfigTask falls through to super when artifactId/service is absent", async () => {
+    const task = new TestableTransferVrsConfigTask();
+    const tmpDir = mkdtempSync(pathJoin(osTmpdir(), "vrs-fallthrough-"));
+    const localFilePath = pathJoin(tmpDir, "x.zip");
+    writeFileSync(localFilePath, "stub");
+
+    const result = await task.exec({
+      robotIp: "192.168.1.10",
+      localFilePath,
+    });
+
+    assert.equal(result.success, true);
+    assert.equal(task.superCalled, true);
+    assert.equal(task.lastSeenLocalFilePath, localFilePath);
+  });
+
+  it("TC-VRS-006: Mock Update VRS Config tasks return success quickly", async () => {
+    const transferMock = new MockTransferVrsConfigTask();
+    const updateMock = new MockUpdateVrsConfigTask();
+    const restartMock = new MockRestartVrsServiceTask();
+    const deleteMock = new MockDeleteVrsConfigTask();
+
+    const [t, u, r, x] = await Promise.all([
+      transferMock.exec({ robotIp: "192.168.1.10", artifactId: "a" }),
+      updateMock.exec({ robotIp: "192.168.1.10" }),
+      restartMock.exec({ robotIp: "192.168.1.10" }),
+      deleteMock.exec({ robotIp: "192.168.1.10" }),
+    ]);
+    assert.equal(t.success, true);
+    assert.equal(u.success, true);
+    assert.equal(r.success, true);
+    assert.equal(x.success, true);
+  });
+
+  it("TC-VRS-007: tasks/index.ts exports all eight Update VRS Config task classes", () => {
+    assert.equal(typeof TransferVrsConfigTask, "function");
+    assert.equal(typeof UpdateVrsConfigTask, "function");
+    assert.equal(typeof RestartVrsServiceTask, "function");
+    assert.equal(typeof DeleteVrsConfigTask, "function");
+    assert.equal(typeof MockTransferVrsConfigTask, "function");
+    assert.equal(typeof MockUpdateVrsConfigTask, "function");
+    assert.equal(typeof MockRestartVrsServiceTask, "function");
+    assert.equal(typeof MockDeleteVrsConfigTask, "function");
+  });
+
+  it("TC-VRS-008: RestartVrsServiceTask restarts cosmos-vrs with a liveness probe and 180s timeout", () => {
+    const task = new TestableRestartVrsServiceTask();
+    const cmd = task.command({});
+    assert.equal(
+      cmd,
+      "systemctl restart cosmos-vrs.service && sleep 2 && systemctl is-active --quiet cosmos-vrs.service"
+    );
+
+    const built = task.params({ robotIp: "192.168.1.10" });
+    assert.equal(built.sudo, true);
+    assert.equal(built.commandTimeout, 180000);
+    assert.equal(built.retryCount, 1);
+
+    const custom = task.params({ robotIp: "192.168.1.10", commandTimeout: 240000 });
+    assert.equal(custom.commandTimeout, 240000);
   });
 });
 
