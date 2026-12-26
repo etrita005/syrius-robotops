@@ -1975,3 +1975,94 @@ Same as `SshCommandTask`.
 - Uses `-f` (force) to silently ignore a missing file, keeping the cleanup idempotent
 - Implementation mirrors `DeleteAlgorithmConfigTask`
 - Mock variant (`MockDeleteVrsConfigTask`) sleeps ~1 s and returns success
+
+---
+
+## 60. TransferFlagfileConfigTask
+
+### Overview
+
+Resolves the flagfile config artifact storage path from the artifact service and uploads the zip to the robot's `/tmp` directory via SFTP. Used as the `transfer` step of the Update Flagfile Config flow.
+
+### Input Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `artifactId` | `string` | (optional) | Artifact ID to resolve and transfer |
+
+Inherits all from `SshFileTransferTask`. `sudo` forced to `true`, `remoteFilePath` hardcoded.
+
+### Context Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `artifactService` | `{ getArtifactPath(id): Promise<string> }` | Service to resolve artifact storage path |
+
+### Output Parameters
+
+Same as `SshFileTransferTask`.
+
+### Notes
+
+- Hardcoded remote path: `/tmp/flagfile_config_package.zip`
+- Uses `artifactService.getArtifactPath(artifactId)` to resolve the local file path directly
+- If `artifactId` or `artifactService` is absent, falls through to `super.onExec()` directly
+- Implementation mirrors `TransferAlgorithmConfigTask`
+- Mock variant (`MockTransferFlagfileConfigTask`) sleeps ~3 s and returns a successful transfer result without connecting to a robot
+
+---
+
+## 61. UpdateFlagfileConfigTask
+
+### Overview
+
+Extracts the uploaded flagfile config zip into `/opt/cosmos/etc/rdconf` so that the archive's top-level `destiny_box` folder is deployed to `/opt/cosmos/etc/rdconf/destiny_box`, then fixes directory ownership to `cosmos:cosmos`. Extraction is staged in `/tmp/flagfile_config_extract`, symlinks present in the source package are deleted from staging so they are ignored, and the remaining files and folders are copied with `cp -R` so existing symlinks under `destiny_box` are preserved and their targets are updated through the links, instead of being replaced by regular files. Used as the `update_config` step of the Update Flagfile Config flow.
+
+### Input Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `commandTimeout` | `number` | `60000` (1 min) | Override for config extraction + ownership fix |
+
+Inherits all from `SshCommandTask`. `sudo` forced to `true`, `retryCount` is forced to `1` because the command mutates remote state, so it must not be retried without rerunning transfer.
+
+### Output Parameters
+
+Same as `SshCommandTask`.
+
+### Notes
+
+- Hardcoded command joined by `&&`:
+  1. `rm -rf /tmp/flagfile_config_extract && mkdir -p /tmp/flagfile_config_extract` — recreate a clean staging directory
+  2. `unzip -o /tmp/flagfile_config_package.zip -d /tmp/flagfile_config_extract` — extract into staging first; extracting directly into `/opt/cosmos/etc/rdconf` would let `unzip -o` replace existing symlinks under `destiny_box` with regular files when the zip contains same-named regular entries
+  3. `find /tmp/flagfile_config_extract -type l -delete` — remove any symlinks contained in the source package from staging so only regular files and folders are copied, and source symlinks are ignored
+  4. `cp -R /tmp/flagfile_config_extract/. /opt/cosmos/etc/rdconf/` — copy the remaining files and folders into the config root; the zip root contains the `destiny_box` folder, and `cp -R` writes through existing destination symlinks so they remain symlinks while their target files are updated
+  5. `rm -rf /tmp/flagfile_config_extract` — remove staging directory
+  6. `chown -R cosmos:cosmos /opt/cosmos/etc/rdconf/destiny_box` — fix user and group ownership to `cosmos`
+- Does **not** clear the target directory first: files outside the zip's content set remain untouched
+- Does **not** include any `systemctl restart` / `reboot`: no service is restarted by this task
+- The temporary zip is removed by `DeleteFlagfileConfigTask` after a successful update (or by the errorDag on failure)
+- Mock variant (`MockUpdateFlagfileConfigTask`) logs, sleeps ~5 s, and returns a successful SSH-style result without connecting to a robot
+
+---
+
+## 62. DeleteFlagfileConfigTask
+
+### Overview
+
+Deletes the transferred flagfile config zip (`/tmp/flagfile_config_package.zip`) on the remote robot. Used as the success-flow cleanup step and the errorDag cleanup step of the Update Flagfile Config flow.
+
+### Input Parameters
+
+Inherits all from `SshCommandTask`. No additional parameters. `sudo` forced to `true`.
+
+### Output Parameters
+
+Same as `SshCommandTask`.
+
+### Notes
+
+- Hardcoded command: `rm -f /tmp/flagfile_config_package.zip`
+- Uses `-f` (force) to silently ignore a missing file, keeping the cleanup idempotent
+- Implementation mirrors `DeleteAlgorithmConfigTask`
+- Mock variant (`MockDeleteFlagfileConfigTask`) logs, sleeps ~1 s, and returns a successful SSH-style result without connecting to a robot

@@ -480,12 +480,71 @@ const UPDATE_VRS_CONFIG_DAG: DagDefinition = {
   },
 };
 
+const UPDATE_FLAGFILE_CONFIG_DAG: DagDefinition = {
+  tasks: {
+    transfer: {
+      requires: ["robotIp", "robotPort", "artifactId"],
+      resolver: {
+        name: "TransferFlagfileConfigTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+          artifactId: "artifactId",
+        },
+        results: { done: "transfer_done" },
+      },
+      provides: ["transfer_done"],
+    },
+    update_config: {
+      requires: ["robotIp", "robotPort", "transfer_done"],
+      resolver: {
+        name: "UpdateFlagfileConfigTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "update_done" },
+      },
+      provides: ["update_done"],
+    },
+    delete_package: {
+      requires: ["robotIp", "robotPort", "update_done"],
+      resolver: {
+        name: "DeleteFlagfileConfigTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "delete_done" },
+      },
+      provides: ["delete_done"],
+    },
+  },
+};
+
 const UPDATE_VRS_CONFIG_ERROR_DAG: DagDefinition = {
   tasks: {
     error_cleanup: {
       requires: ["robotIp", "robotPort"],
       resolver: {
         name: "DeleteVrsConfigTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "error_cleanup_done" },
+      },
+      provides: ["error_cleanup_done"],
+    },
+  },
+};
+
+const UPDATE_FLAGFILE_CONFIG_ERROR_DAG: DagDefinition = {
+  tasks: {
+    error_cleanup: {
+      requires: ["robotIp", "robotPort"],
+      resolver: {
+        name: "DeleteFlagfileConfigTask",
         params: {
           robotIp: "robotIp",
           robotPort: "robotPort",
@@ -1807,6 +1866,27 @@ export const TASK_REGISTRY: TaskRegistry = {
         artifactId: {
           type: "artifact",
           label: "VRS config package",
+          required: true,
+        },
+      },
+    },
+    {
+      type: "update-flagfile-config",
+      name: "Update Flagfile Config",
+      description:
+        "Update the flagfile config package on selected robots and deploy it to /opt/cosmos/etc/rdconf/destiny_box.",
+      robotSelection: {
+        mode: "multiple",
+        description:
+          "Select one or more target robots to update the flagfile config.",
+      },
+      dag: UPDATE_FLAGFILE_CONFIG_DAG,
+      expectedResults: ["delete_done"],
+      errorDag: UPDATE_FLAGFILE_CONFIG_ERROR_DAG,
+      params: {
+        artifactId: {
+          type: "artifact",
+          label: "Flagfile config package",
           required: true,
         },
       },
