@@ -291,6 +291,26 @@ input variables ──→ [compress (sudo zip)] ──→ [download (SFTP)] ─�
 - `download` 节点将 `/tmp/formal_zone_backup.zip` 下载为 `{localTargetDir}/{Alias}_formal_zone.zip`
 - `robotAlias` 由 `useTasks.createTask` 从机器人数据注入；文件名会清洗非法字符，Alias 缺失时回退为机器人 IP
 
+#### collect-logs-with-data-collection（Collect Logs with data_collection）
+
+三步流程：
+
+```
+input variables ──→ [collect (sudo data_collection.sh)] ──→ [download (SFTP)] ──→ [cleanup (sudo rm)] ──→ cleanup_done
+```
+
+- 解析器：`DataCollectionTask`, `RobotLogDownloadTask`, `DeleteRobotLogTask`
+- 机器人选择：多机器人（每台机器人创建一个独立 flow）
+- 输入依赖：`robotIp`, `robotPort`, `robotAlias`, `localTargetDir`
+- 预期结果：`cleanup_done`
+- 参数：`localTargetDir`（label: `Local target directory`，type: `text`，必填，默认 `/tmp`）
+- `collect` 节点使用 `DataCollectionTask`（封装 sudo 执行
+  `sh -c 'rm -f /mnt/sdcard/log.zip; /mnt/cosmos/boot/bin/data_collection.sh -p /mnt/sdcard/log.zip'`，
+  `commandTimeout` 1800000 ms（30 分钟，实测收集约 4 分钟），`retryCount` 1，前端只传 `robotIp` / `robotPort`）
+- `download` 节点将 `/mnt/sdcard/log.zip` 下载为 `{localTargetDir}/{Alias}_log.zip`，`timeout` 为 120000 ms
+- `cleanup` 节点仅在下载成功后以 sudo 删除 `/mnt/sdcard/log.zip`；下载失败时保留远端压缩包
+- `robotAlias` 由 `useTasks.createTask` 从机器人数据注入；文件名会清洗非法字符，Alias 缺失时回退为机器人 IP
+
 ---
 
 ## 5. 调用方式

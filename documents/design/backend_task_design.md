@@ -2066,3 +2066,81 @@ Same as `SshCommandTask`.
 - Uses `-f` (force) to silently ignore a missing file, keeping the cleanup idempotent
 - Implementation mirrors `DeleteAlgorithmConfigTask`
 - Mock variant (`MockDeleteFlagfileConfigTask`) logs, sleeps ~1 s, and returns a successful SSH-style result without connecting to a robot
+
+---
+
+## 63. RobotLogDownloadTask
+
+### Overview
+
+Downloads the robot log archive `/mnt/sdcard/log.zip` (produced on the robot by `/mnt/cosmos/boot/bin/data_collection.sh -p /mnt/sdcard/log.zip` in the preceding `DataCollectionTask` collect step) from the robot to the local machine via SFTP. Saves the file as `{localTargetDir}/{Alias}_log.zip` so that batch executions are easy to tell apart.
+
+### Input Parameters
+
+Inherits all from `SshFileDownloadTask`, and additionally reads:
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `robotAlias` | `string \| undefined` | `undefined` | Robot alias used as the local file name prefix |
+
+`buildParams` always overrides `remoteFilePath` to `/mnt/sdcard/log.zip` and sets `localFileName`:
+
+- Alias is trimmed, `[\\/:*?"<>|\s]+` is replaced with `_`, and leading/trailing `_` are removed
+- Empty alias falls back to `robotIp`; when both are empty the prefix is `robot`
+- Local helper `buildRobotLogFileName(alias, robotIp)` in `robotLogDownloadTask.ts` builds `{prefix}_log.zip` using the same alias sanitize rule as `BackupCalibrationResultTask`
+
+### Output Parameters
+
+Same as `SshFileDownloadTask` (`localFilePath` points to the alias-based file name).
+
+### Notes
+
+- Used by the `collect-logs-with-data-collection` DAG, whose first node is `DataCollectionTask`
+- Mock counterpart: `MockRobotLogDownloadTask` reuses `MockSshFileDownloadTask` execution and the same `buildParams` overrides
+
+---
+
+## 64. DeleteRobotLogTask
+
+### Overview
+
+Deletes the robot log archive `/mnt/sdcard/log.zip` on the remote robot. Used as the final cleanup step of the "Collect Logs with data_collection" flow, executed only after the download node succeeds.
+
+### Input Parameters
+
+Inherits all from `SshCommandTask`. No additional parameters. `sudo` forced to `true` and `retryCount` forced to `1`.
+
+### Output Parameters
+
+Same as `SshCommandTask`.
+
+### Notes
+
+- Hardcoded command: `rm -f /mnt/sdcard/log.zip`
+- Uses `-f` (force) to silently ignore a missing file, keeping the cleanup idempotent
+- Implementation mirrors `DeleteCalibrationResultTask`
+- Mock variant (`MockDeleteRobotLogTask`) logs, sleeps ~1 s, and returns a successful SSH-style result without connecting to a robot
+
+---
+
+## 65. DataCollectionTask
+
+### Overview
+
+Runs the robot built-in log collection script `/mnt/cosmos/boot/bin/data_collection.sh` on the remote robot to produce `/mnt/sdcard/log.zip`. Used as the first (collect) step of the "Collect Logs with data_collection" flow.
+
+### Input Parameters
+
+Inherits all from `SshCommandTask`. No additional parameters. `buildParams` forces `sudo = true`, `retryCount = 1`, and `commandTimeout = 1800000` (30 minutes; caller-provided values are overridden).
+
+### Output Parameters
+
+Same as `SshCommandTask`.
+
+### Notes
+
+- Hardcoded command (`DATA_COLLECTION_COMMAND`): `sh -c 'rm -f /mnt/sdcard/log.zip; /mnt/cosmos/boot/bin/data_collection.sh -p /mnt/sdcard/log.zip'`
+- Removes any stale `/mnt/sdcard/log.zip` first so the script creates a fresh archive instead of appending to an old one
+- Wrapped in `sh -c '...'` with `;` separators because `SshCommandTask`'s sudo wrapping splits on `&&`
+- `retryCount` is forced to `1` because the script is long-running and writes remote state
+- Mock variant (`MockDataCollectionTask`) logs, sleeps ~2 s, and returns a successful SSH-style result without connecting to a robot
