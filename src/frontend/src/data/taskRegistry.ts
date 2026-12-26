@@ -706,6 +706,50 @@ const BACKUP_CALIBRATION_RESULT_DAG: DagDefinition = {
   },
 };
 
+const COLLECT_LOGS_WITH_DATA_COLLECTION_DAG: DagDefinition = {
+  tasks: {
+    collect: {
+      requires: ["robotIp", "robotPort"],
+      resolver: {
+        name: "DataCollectionTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "collect_done" },
+      },
+      provides: ["collect_done"],
+    },
+    download: {
+      requires: ["robotIp", "robotPort", "robotAlias", "localTargetDir", "collect_done"],
+      resolver: {
+        name: "RobotLogDownloadTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+          robotAlias: "robotAlias",
+          localTargetDir: "localTargetDir",
+          timeout: { value: 120000 },
+        },
+        results: { done: "download_result" },
+      },
+      provides: ["download_result"],
+    },
+    cleanup: {
+      requires: ["robotIp", "robotPort", "download_result"],
+      resolver: {
+        name: "DeleteRobotLogTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+        },
+        results: { done: "cleanup_done" },
+      },
+      provides: ["cleanup_done"],
+    },
+  },
+};
+
 const DEPLOY_CALIBRATION_RESULT_DAG: DagDefinition = {
   tasks: {
     transfer: {
@@ -1549,6 +1593,29 @@ export const TASK_REGISTRY: TaskRegistry = {
           defaultValue: "/tmp",
           description:
             "Directory on this machine where <robot alias>_formal_zone.zip will be saved.",
+        },
+      },
+    },
+    {
+      type: "collect-logs-with-data-collection",
+      name: "Collect Logs with data_collection",
+      description:
+        "Collect logs on the selected robots, download them to a local directory, then remove the log archive from the robots.",
+      robotSelection: {
+        mode: "multiple",
+        description:
+          "Select one or more target robots to collect logs from.",
+      },
+      dag: COLLECT_LOGS_WITH_DATA_COLLECTION_DAG,
+      expectedResults: ["cleanup_done"],
+      params: {
+        localTargetDir: {
+          type: "text",
+          label: "Local target directory",
+          required: true,
+          defaultValue: "/tmp",
+          description:
+            "Directory on this machine where <robot alias>_log.zip will be saved.",
         },
       },
     },

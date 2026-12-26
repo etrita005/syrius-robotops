@@ -99,6 +99,21 @@ export {
   buildCalibrationArchiveFileName,
 } from "./real/backupCalibrationResultTask.js";
 export { MockBackupCalibrationResultTask } from "./mock/mockBackupCalibrationResultTask.js";
+export {
+  RobotLogDownloadTask,
+  ROBOT_LOG_ARCHIVE_PATH,
+  buildRobotLogFileName,
+} from "./real/robotLogDownloadTask.js";
+export { MockRobotLogDownloadTask } from "./mock/mockRobotLogDownloadTask.js";
+export {
+  DataCollectionTask,
+  DATA_COLLECTION_SCRIPT_PATH,
+  DATA_COLLECTION_TIMEOUT_MS,
+  DATA_COLLECTION_COMMAND,
+} from "./real/dataCollectionTask.js";
+export { MockDataCollectionTask } from "./mock/mockDataCollectionTask.js";
+export { DeleteRobotLogTask } from "./real/deleteRobotLogTask.js";
+export { MockDeleteRobotLogTask } from "./mock/mockDeleteRobotLogTask.js";
 export { TransferCalibrationResultTask } from "./real/transferCalibrationResultTask.js";
 export { MockTransferCalibrationResultTask } from "./mock/mockTransferCalibrationResultTask.js";
 export {

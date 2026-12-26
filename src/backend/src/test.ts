@@ -6286,6 +6286,251 @@ describe("BackupCalibrationResultTask - Flow Integration", () => {
   });
 });
 
+import {
+  RobotLogDownloadTask,
+  ROBOT_LOG_ARCHIVE_PATH,
+  buildRobotLogFileName,
+} from "./tasks/real/robotLogDownloadTask.js";
+import { MockRobotLogDownloadTask } from "./tasks/mock/mockRobotLogDownloadTask.js";
+import {
+  DataCollectionTask,
+  DATA_COLLECTION_COMMAND,
+  DATA_COLLECTION_TIMEOUT_MS,
+} from "./tasks/real/dataCollectionTask.js";
+import { MockDataCollectionTask } from "./tasks/mock/mockDataCollectionTask.js";
+import { DeleteRobotLogTask } from "./tasks/real/deleteRobotLogTask.js";
+import { MockDeleteRobotLogTask } from "./tasks/mock/mockDeleteRobotLogTask.js";
+
+class TestableRobotLogDownloadTask extends RobotLogDownloadTask {
+  public params(params: ValueMap = {}): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+class TestableDataCollectionTask extends DataCollectionTask {
+  public command(): string {
+    return this.getSshCommand({});
+  }
+
+  public params(params: ValueMap = {}): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+class TestableDeleteRobotLogTask extends DeleteRobotLogTask {
+  public command(): string {
+    return this.getSshCommand({});
+  }
+
+  public params(params: ValueMap = {}): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+describe("RobotLogDownloadTask", () => {
+  it("TC-UNIT-ROBOT-LOG-001: should override remote path and build alias-based local file name", () => {
+    const task = new TestableRobotLogDownloadTask();
+    const params = task.params({
+      robotIp: "10.0.0.1",
+      robotAlias: "Robot-01",
+      localTargetDir: "/tmp/out",
+    });
+
+    assert.equal(params.remoteFilePath, ROBOT_LOG_ARCHIVE_PATH);
+    assert.equal(params.remoteFilePath, "/mnt/sdcard/log.zip");
+    assert.equal(params.localFileName, "Robot-01_log.zip");
+    assert.equal(params.localTargetDir, "/tmp/out");
+    assert.equal(params.verifyChecksum, true);
+  });
+
+  it("TC-UNIT-ROBOT-LOG-002: should sanitize invalid characters in alias", () => {
+    assert.equal(
+      buildRobotLogFileName(' A/B:C*D? "E" ', "10.0.0.1"),
+      "A_B_C_D_E_log.zip"
+    );
+  });
+
+  it("TC-UNIT-ROBOT-LOG-003: should fall back to robot ip when alias is missing", () => {
+    const task = new TestableRobotLogDownloadTask();
+    const params = task.params({
+      robotIp: "10.11.8.237",
+      localTargetDir: "/tmp",
+    });
+
+    assert.equal(params.localFileName, "10.11.8.237_log.zip");
+  });
+
+  it("TC-UNIT-ROBOT-LOG-004: should fall back to robot when alias and ip are missing", () => {
+    const task = new TestableRobotLogDownloadTask();
+    const params = task.params({ localTargetDir: "/tmp" });
+
+    assert.equal(params.localFileName, "robot_log.zip");
+  });
+
+  it("TC-UNIT-ROBOT-LOG-005: mock task should return local path with alias", async () => {
+    const task = new MockRobotLogDownloadTask();
+    const result = (await task.exec({
+      robotIp: "192.168.1.10",
+      robotAlias: "Alpha-7",
+      localTargetDir: "/home/user/logs",
+    })) as Record<string, unknown>;
+
+    assert.equal(result.done, true);
+    assert.equal(result.success, true);
+    assert.equal(
+      result.localFilePath,
+      pathJoin("/home/user/logs", "Alpha-7_log.zip")
+    );
+    assert.equal(result.integrityVerified, true);
+  });
+});
+
+describe("DataCollectionTask", () => {
+  it("TC-UNIT-ROBOT-LOG-009: should force sudo, single retry, 30-minute timeout and fixed command", () => {
+    const task = new TestableDataCollectionTask();
+    const params = task.params({
+      robotIp: "10.0.0.1",
+      retryCount: 5,
+      sudo: false,
+      commandTimeout: 1000,
+    });
+
+    assert.equal(params.sudo, true);
+    assert.equal(params.retryCount, 1);
+    assert.equal(params.commandTimeout, DATA_COLLECTION_TIMEOUT_MS);
+    assert.equal(params.commandTimeout, 1800000);
+    assert.equal(
+      task.command(),
+      "sh -c 'rm -f /mnt/sdcard/log.zip; /mnt/cosmos/boot/bin/data_collection.sh -p /mnt/sdcard/log.zip'"
+    );
+    assert.equal(task.command(), DATA_COLLECTION_COMMAND);
+  });
+
+  it("TC-UNIT-ROBOT-LOG-010: mock data collection task should return success", async () => {
+    const task = new MockDataCollectionTask();
+    const result = (await task.exec({
+      robotIp: "192.168.1.10",
+      robotPort: 22,
+    })) as Record<string, unknown>;
+
+    assert.equal(result.done, true);
+    assert.equal(result.success, true);
+    assert.equal(result.exitCode, 0);
+  });
+});
+
+describe("DeleteRobotLogTask", () => {
+  it("TC-UNIT-ROBOT-LOG-006: should build sudo cleanup params and fixed command", () => {
+    const task = new TestableDeleteRobotLogTask();
+    const params = task.params({ robotIp: "10.0.0.1", retryCount: 5 });
+
+    assert.equal(params.sudo, true);
+    assert.equal(params.retryCount, 1);
+    assert.equal(task.command(), "rm -f /mnt/sdcard/log.zip");
+  });
+
+  it("TC-UNIT-ROBOT-LOG-007: mock cleanup task should return success", async () => {
+    const task = new MockDeleteRobotLogTask();
+    const result = (await task.exec({
+      robotIp: "192.168.1.10",
+      robotPort: 22,
+    })) as Record<string, unknown>;
+
+    assert.equal(result.done, true);
+    assert.equal(result.success, true);
+    assert.equal(result.exitCode, 0);
+  });
+});
+
+describe("DeleteRobotLogTask - Flow Integration", () => {
+  it("TC-UNIT-ROBOT-LOG-008: should collect then download then cleanup", async () => {
+    const registry = new ResolverRegistry();
+    registry.register(
+      "DataCollectionTask",
+      MockDataCollectionTask as unknown as TaskResolverClass
+    );
+    registry.register(
+      "RobotLogDownloadTask",
+      MockRobotLogDownloadTask as unknown as TaskResolverClass
+    );
+    registry.register(
+      "DeleteRobotLogTask",
+      MockDeleteRobotLogTask as unknown as TaskResolverClass
+    );
+
+    const objStore = new InMemoryObjectStore() as unknown as import("./services/objectStore.js").ObjectStore;
+    const sse = new SpySseManager() as unknown as SseManager;
+    const testEngine = new TaskFlowEngine(objStore, sse, registry);
+
+    const collectDag: FlowSpec = {
+      tasks: {
+        collect: {
+          requires: ["robotIp", "robotPort"],
+          provides: ["collect_done"],
+          resolver: {
+            name: "DataCollectionTask",
+            params: {
+              robotIp: "robotIp",
+              robotPort: "robotPort",
+            },
+            results: { done: "collect_done" },
+          },
+        },
+        download: {
+          requires: ["robotIp", "robotPort", "robotAlias", "localTargetDir", "collect_done"],
+          provides: ["download_result", "download_local_path"],
+          resolver: {
+            name: "RobotLogDownloadTask",
+            params: {
+              robotIp: "robotIp",
+              robotPort: "robotPort",
+              robotAlias: "robotAlias",
+              localTargetDir: "localTargetDir",
+            },
+            results: { done: "download_result", localFilePath: "download_local_path" },
+          },
+        },
+        cleanup: {
+          requires: ["robotIp", "robotPort", "download_result"],
+          provides: ["cleanup_done"],
+          resolver: {
+            name: "DeleteRobotLogTask",
+            params: {
+              robotIp: "robotIp",
+              robotPort: "robotPort",
+            },
+            results: { done: "cleanup_done" },
+          },
+        },
+      },
+    };
+
+    const summary = await testEngine.createFlow("internal", collectDag, {
+      robotIp: "192.168.1.10",
+      robotPort: 22,
+      robotAlias: "Robot-01",
+      localTargetDir: "/tmp",
+    });
+
+    await waitForFlowComplete(testEngine, summary.id, 15000);
+
+    const flow = testEngine.getFlow(summary.id);
+    assert.ok(flow);
+    assert.equal(flow.state, "COMPLETED");
+    assert.equal(flow.taskStates["collect"], "COMPLETED");
+    assert.equal(flow.taskStates["download"], "COMPLETED");
+    assert.equal(flow.taskStates["cleanup"], "COMPLETED");
+    const downloadResult = flow.taskResults!["download"] as Record<string, unknown>;
+    assert.equal(
+      downloadResult.localFilePath,
+      pathJoin("/tmp", "Robot-01_log.zip")
+    );
+    const cleanupResult = flow.taskResults!["cleanup"] as Record<string, unknown>;
+    assert.equal(cleanupResult.done, true);
+    testEngine.destroy();
+  });
+});
+
 class TestableDeployCalibrationResultTask extends DeployCalibrationResultTask {
   public command(params: ValueMap = {}): string {
     return this.getSshCommand(params);
