@@ -8,6 +8,8 @@ import { TaskFlowEngine } from "./services/taskFlowEngine/taskFlowEngine.js";
 // Side-effect import: registers BaseTask test cases under node:test.
 import "./baseTask.test.js";
 import "./robotVisualization.test.js";
+import "./navigation.test.js";
+import "./navigation/live.test.js";
 import type { FlowRecord, FlowSummary, FlowType, TaskState } from "./services/taskFlowEngine/taskFlowEngine.js";
 import { ResolverRegistry } from "./services/taskFlowEngine/resolverRegistry.js";
 import { SseManager } from "./services/sseManager.js";

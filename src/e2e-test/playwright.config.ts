@@ -1,8 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 import { resolve } from "node:path";
 
-const BACKEND_PORT = 30002;
-const FRONTEND_PORT = 5174;
+const BACKEND_PORT = Number(process.env.E2E_BACKEND_PORT ?? 30002);
+const FRONTEND_PORT = Number(process.env.E2E_FRONTEND_PORT ?? 5174);
 const TEST_DATA_DIR = "./test-results/.e2e-data";
 
 export const E2E_CONFIG = {
@@ -10,7 +10,7 @@ export const E2E_CONFIG = {
   frontendPort: FRONTEND_PORT,
   testDataDir: TEST_DATA_DIR,
   baseURL: `http://localhost:${FRONTEND_PORT}`,
-  apiURL: `http://localhost:${BACKEND_PORT}`,
+  apiURL: `http://127.0.0.1:${BACKEND_PORT}`,
 };
 
 export default defineConfig({
@@ -57,7 +57,7 @@ export default defineConfig({
       timeout: 30000,
       cwd: "../frontend",
       env: {
-        VITE_API_TARGET: `http://localhost:${BACKEND_PORT}`,
+        VITE_API_TARGET: E2E_CONFIG.apiURL,
       },
     },
   ],

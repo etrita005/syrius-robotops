@@ -12,6 +12,8 @@ import { createSolutionRoutes } from "./routes/solutionRoutes.js";
 import { createRobotRoutes } from "./routes/robotRoutes.js";
 import { createRobotVisualizationRoutes, isVisualizationSessionPath } from "./routes/robotVisualizationRoutes.js";
 import { RobotVisualizationService } from "./services/robotVisualizationService.js";
+import { NavigationService } from "./services/navigation/service.js";
+import { createNavigationRoutes } from "./routes/navigationRoutes.js";
 import { SshTunnelManager, type TunnelManager } from "./services/sshTunnelManager.js";
 import { MockSshTunnelManager } from "./services/mockSshTunnelManager.js";
 import { createMemStoreRoutes } from "./routes/memStoreRoutes.js";
@@ -288,17 +290,26 @@ async function main(): Promise<void> {
   const tunnelManager: TunnelManager = config.runtime.mock
     ? new MockSshTunnelManager()
     : new SshTunnelManager({ username: SSH_USERNAME, password: SSH_PASSWORD, verifyHost: verifyVisualizationHost });
-  const robotVisualizationService = new RobotVisualizationService(robotService, tunnelManager);
+  const navigation = new NavigationService({
+    robots: robotService, mock: config.runtime.mock, directory: config.database.path, verifyHost: verifyVisualizationHost,
+    broadcast: status => sseManager.broadcast("navigation.status", status),
+  });
+  const robotVisualizationService = new RobotVisualizationService(
+    robotService, tunnelManager, navigation.closePage.bind(navigation), navigation.openPage.bind(navigation),
+  );
+  robotService.onIdentityChange = (solutionId, robotId) => navigation.closeSolution(solutionId, robotId);
 
   taskFlowEngine.setFlowContext({ memStore: memStoreInstance, artifactService });
 
   solutionService.onSolutionRemove((solutionId: string) => {
+    navigation.closeSolution(solutionId);
     robotService.removeSolutionCache(solutionId);
     void tunnelManager.closeSolution(solutionId, "solution-removed").catch((err: unknown) => {
       log.warn({ solutionId, err: err instanceof Error ? err.message : String(err) }, "Visualization tunnel cleanup failed");
     });
   });
   solutionService.onSolutionClose((solutionId: string) => {
+    navigation.closeSolution(solutionId);
     robotService.removeSolutionCache(solutionId);
     void tunnelManager.closeSolution(solutionId, "solution-closed").catch((err: unknown) => {
       log.warn({ solutionId, err: err instanceof Error ? err.message : String(err) }, "Visualization tunnel cleanup failed");
@@ -308,7 +319,7 @@ async function main(): Promise<void> {
   const app = new Hono();
 
   const defaultCors = cors();
-  app.use("*", (c, next) => isVisualizationSessionPath(c.req.path) ? next() : defaultCors(c, next));
+  app.use("*", (c, next) => isVisualizationSessionPath(c.req.path) || c.req.path.includes('/navigation/') ? next() : defaultCors(c, next));
 
   app.use("*", async (c, next) => {
     const start = Date.now();
@@ -325,8 +336,12 @@ async function main(): Promise<void> {
   app.get("/api/health", (c) => c.json({ status: "ok" }));
 
   let shutdown: Promise<void> | undefined;
-  const notifyShutdown = (reason: string): Promise<void> => shutdown ??= tunnelManager.closeAll(reason)
-    .catch(() => { log.warn({ reason }, "Visualization tunnel shutdown cleanup failed"); });
+  const notifyShutdown = (reason: string): Promise<void> => {
+    return shutdown ??= Promise.all([
+      navigation.shutdown(),
+      tunnelManager.closeAll(reason).catch(() => { log.warn({ reason }, "Visualization tunnel shutdown cleanup failed"); }),
+    ]).then(() => undefined);
+  };
   process.once("SIGINT", () => {
     void notifyShutdown("signal-sigint").finally(() => process.exit(0));
   });
@@ -351,6 +366,7 @@ async function main(): Promise<void> {
   app.route("/api/objects", createObjectStoreRoutes(objectStore, config.database.path));
   app.route("/api/artifacts", createArtifactRoutes(artifactService));
   app.route("/api/solutions", createSolutionRoutes(solutionService));
+  app.route("/", createNavigationRoutes(navigation, getNodePeerAddress));
   app.route("/api/solutions/:solutionId/robots", createRobotRoutes(robotService, robotPowerService));
   app.route(
     "/api/solutions/:solutionId/robots",

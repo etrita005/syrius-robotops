@@ -35,6 +35,19 @@ class SharedSseConnection {
   private memStoreListeners = new Map<string, Set<(data: MemStoreSseEventData) => void>>();
   private eventListeners = new Set<SseEventListener>();
   private openListeners = new Set<() => void>();
+  private errorListeners = new Set<() => void>();
+
+  subscribeNavigation(listener: SseEventListener, open: () => void, error: () => void) {
+    this.openListeners.add(open);
+    this.errorListeners.add(error);
+    const release = this.subscribeEvents(listener);
+    if (this.eventSource?.readyState === EventSource.OPEN) open();
+    return () => {
+      this.openListeners.delete(open);
+      this.errorListeners.delete(error);
+      release();
+    };
+  }
 
   subscribeMemStoreKey(
     key: string,
@@ -78,6 +91,8 @@ class SharedSseConnection {
     const eventSource = new EventSource(SSE_URL);
     this.eventSource = eventSource;
     eventSource.addEventListener("open", this.handleOpen);
+    eventSource.addEventListener("error", this.handleError);
+    eventSource.addEventListener("navigation.status", this.handleTaskFlowEvent);
 
     for (const eventType of MEMSTORE_EVENT_TYPES) {
       eventSource.addEventListener(eventType, this.handleMemStoreEvent);
@@ -94,6 +109,8 @@ class SharedSseConnection {
     const eventSource = this.eventSource;
     this.eventSource = null;
     eventSource.removeEventListener("open", this.handleOpen);
+    eventSource.removeEventListener("error", this.handleError);
+    eventSource.removeEventListener("navigation.status", this.handleTaskFlowEvent);
     for (const eventType of MEMSTORE_EVENT_TYPES) {
       eventSource.removeEventListener(eventType, this.handleMemStoreEvent);
     }
@@ -105,6 +122,10 @@ class SharedSseConnection {
 
   private handleOpen = (): void => {
     for (const listener of this.openListeners) listener();
+  };
+
+  private handleError = (): void => {
+    for (const listener of this.errorListeners) listener();
   };
 
   private handleMemStoreEvent = (event: MessageEvent): void => {
@@ -148,6 +169,8 @@ class SharedSseConnection {
 }
 
 const sharedSseConnection = new SharedSseConnection();
+
+export const subscribeNavigation = sharedSseConnection.subscribeNavigation.bind(sharedSseConnection);
 
 export function subscribeMemStoreKey(
   key: string,

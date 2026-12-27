@@ -1,4 +1,5 @@
 export interface Pose2f {
+  sketch_id?: string;
   timestamp: number;
   x: number;
   y: number;

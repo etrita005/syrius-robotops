@@ -516,8 +516,8 @@ def page_robot_diagnostics_modal():
 # ---------------------------------------------------------------------------
 # Robots / robot_visualization (full page, not a modal)
 # ---------------------------------------------------------------------------
-def draw_robot_visualization_page(filename, alias, address, ssh_port, things_id, transport, ws_status, local_port=None):
-    W, H = 1440, 960
+def draw_robot_visualization_page(filename, alias, address, ssh_port, things_id, transport, ws_status, local_port=None, navigation=None):
+    W, H = (1484 if navigation else 1440), 960
     img = Image.new("RGB", (W, H), "#f4f4f4")
     draw = ImageDraw.Draw(img)
     draw_common_header(draw, W)
@@ -597,12 +597,23 @@ def draw_robot_visualization_page(filename, alias, address, ssh_port, things_id,
     draw.line((820, 283, 820, 745), fill="#a8a8a8", width=2)
     draw.line((541, 514, 1099, 514), fill="#a8a8a8", width=2)
 
+    if navigation:
+        # Occupancy cells under the existing pose, paths and laser scan.
+        draw.rectangle((565, 330, 1075, 701), outline="#74818c", width=3)
+        for x, y in [(584, 417), (757, 417), (935, 417), (584, 555), (935, 555)]:
+            for i in range(4):
+                draw.rectangle((x+i*33, y, x+i*33+29, y+40), fill="#d3dbe0", outline="#87939c")
+        draw.line((730, 466, 730, 484), fill="#005d5d", width=3)
+        draw.line((721, 475, 739, 475), fill="#005d5d", width=3)
     if connected:
         global_path = [(580, 690), (620, 650), (660, 610), (730, 590), (760, 540), (850, 480), (920, 380), (1040, 340)]
+        if navigation:
+            global_path = [(820, 618), (850, 480), (913, 465), (913, 380), (1010, 380)]
         draw.line(global_path, fill="#0f62fe", width=5, joint="curve")
-        local_path = [(820, 616), (850, 565), (850, 480), (900, 430)]
+        local_path = global_path[:3] if navigation else [(820, 616), (850, 565), (850, 480), (900, 430)]
         draw.line(local_path, fill="#8a3ffc", width=3)
-        draw.ellipse((1032, 332, 1048, 348), outline="#0f62fe", width=3)
+        end_x, end_y = global_path[-1]
+        draw.ellipse((end_x-8, end_y-8, end_x+8, end_y+8), outline="#0f62fe", width=3)
         robot = [(820, 590), (792, 646), (848, 646)]
         draw.polygon(robot, fill="#24a148", outline="#161616")
         draw.line((820, 618, 820, 574), fill="#161616", width=3)
@@ -625,6 +636,13 @@ def draw_robot_visualization_page(filename, alias, address, ssh_port, things_id,
         draw.rectangle((x, 810, x+162, 894), fill="#f4f4f4", outline="#c6c6c6", width=1)
         draw.text((x+12, 824), label, fill="#161616", font=FONT_SM)
         draw.text((x+12, 860), "OFF", fill="#8d8d8d", font=FONT_MD)
+
+    if navigation:
+        draw_navigation_inspector(draw, navigation)
+        directory = os.path.join(ROBOT_VISUALIZATION_DIR, "navigation")
+        os.makedirs(directory, exist_ok=True)
+        img.save(os.path.join(directory, filename))
+        return
 
     # Right column: inspector panels
     draw.rectangle((1116, 174, 1396, 914), fill="white", outline="#e0e0e0", width=1)
@@ -663,6 +681,161 @@ def draw_robot_visualization_page(filename, alias, address, ssh_port, things_id,
     path = os.path.join(ROBOT_VISUALIZATION_DIR, filename)
     img.save(path)
     print(f"Saved {os.path.relpath(path, BASE_DIR)}")
+
+
+def draw_navigation_inspector(draw, state):
+    blue, ink, muted, border = "#0f62fe", "#161616", "#525252", "#d8dce0"
+    purple, danger, white = "#6929c4", "#da1e28", "white"
+    enabled = state not in ("off", "unconfirmed")
+    live = state == "live"
+    running = state in ("loop", "stopping")
+    stopping = state == "stopping"
+    selected = {0, 1, 3} if running or state == "random" else set()
+    focus = 2 if stopping else 1
+
+    def label(x, y, value, color=ink, size=13, align="lm"):
+        draw.text((x, y), value, fill=color, font=get_font(size), anchor=align)
+
+    def rect(x, y, w, h, fill, stroke=None):
+        draw.rectangle((x, y, x+w-1, y+h-1), fill=fill, outline=stroke)
+
+    def button(x, y, w, value, fill=blue):
+        rect(x, y, w, 36, fill)
+        label(x+12, y+18, value, muted if fill == border else white)
+
+    # A single world-to-canvas scale for the pose, legend and point data.
+    points = [("Dock A", 592, 380), ("Pick B", 1010, 380), ("Pack C", 592, 517),
+              ("Rack D", 951, 517), ("Gate E", 592, 659), ("Sort F", 950, 659)]
+    coords = [f"{(x-820)/42+6:.2f}, {(618-y)/42+4:.2f}" for _, x, y in points]
+    rect(542, 195, 548, 25, white)
+    label(556, 208, "2D   /   map · AGV-01   /   192.168.1.101:10081", muted, 12)
+    rect(985, 180, 110, 35, white)
+    label(1084, 199, "Imagery 0 on", muted, 12, "rm")
+    label(1456, 144, "←   Back to Robots", blue, 14, "rm")
+    rect(550, 707, 540, 34, "#f8f9fa")
+    rect(564, 722, 84, 2, muted)
+    label(658, 723, "2 m", muted, 12)
+    label(1080, 723, "Global Map   /   M2     ·     Marker  +", muted, 12, "rm")
+    if enabled:
+        for i, (name, x, y) in enumerate(points):
+            target = running and i == 1
+            hover = state == "hover" and i == 2
+            color = purple if target else blue if i in selected else ink
+            if target:
+                draw.ellipse((x-13, y-13, x+13, y+13), outline=purple, width=3)
+            draw.ellipse((x-7, y-7, x+7, y+7), fill=color, outline=white, width=2)
+            left = x-111 if i == 1 else x+13
+            rect(left, y-22, 95, 44, "#edf5ff" if i == focus else white,
+                 blue if hover or i == focus else border)
+            label(left+8, y-9, name, blue if hover else ink)
+            label(left+8, y+9, coords[i], muted, 11)
+            if hover:
+                rect(left+8, y, 43, 1, blue)
+                rect(left, y-56, 141, 28, ink)
+                label(left+9, y-42, "Select Pack C", white, 12)
+    if running or state == "unconfirmed":
+        rect(540, 174, 560, 48, "#fff1f1" if not enabled else "#f6f2ff")
+        title = "AGV-01  /  Stop unconfirmed" if not enabled else (
+            "Stopping Pick B   /   Next: Pack C" if stopping else "Loop   /   Pick B   /   Round 1 of 2")
+        label(556, 198, title, ink, 14)
+        button(942, 180, 148, "Stop navigation" if enabled else "Retry stop", danger)
+
+    rect(1116, 174, 344, 760, white, border)
+    label(1132, 196, "Robot State", ink, 15)
+    label(1444, 196, "AGV-01", muted, 12, "rm")
+    label(1132, 225, "Pose    6.00, 4.00, 1.57", muted)
+    label(1444, 225, "0.05 s", muted, 12, "rm")
+    rect(1116, 246, 344, 1, border)
+    label(1132, 272, "Navigation control", ink, 16)
+    if enabled:
+        rect(1296, 261, 78, 22, "#fff1f1" if live else "#edf5ff")
+        label(1335, 272, "Live robot" if live else "Simulation", ink, 12, "mm")
+    label(1394, 272, "On" if enabled else "Off", muted, 12, "rm")
+    draw.rounded_rectangle((1404, 261, 1444, 283), radius=11, fill="#198038" if enabled else "#8d8d8d")
+    x = 1433 if enabled else 1415
+    draw.ellipse((x-8, 264, x+8, 280), fill=white)
+    if not enabled:
+        y = 300
+        if state == "unconfirmed":
+            rect(1132, y, 312, 128, "#fff1f1")
+            rect(1132, y, 4, 128, danger)
+            label(1148, y+20, "AGV-01   /   Stop unconfirmed", "#a2191f", 14)
+            label(1148, y+48, "Robot may still move. Check on site.")
+            button(1148, y+74, 118, "Retry stop", danger)
+            y += 144
+        for title, detail in [("Path Properties", "Global path    /    5 poses"),
+                              ("Sensor Status", "IMU    /    Ready"), ("Other Robots", "1 visible"),
+                              ("Topics / Stats", "slam_pose    /    20.0 Hz"), ("Markers", "Pivot    /    1")]:
+            rect(1116, y, 344, 1, border)
+            label(1132, y+24, title, ink, 15)
+            label(1132, y+55, detail, muted)
+            y += 92
+        return
+
+    label(1132, 312, f"Map points    {len(selected)} / 6 checked")
+    label(1444, 312, "Refresh", blue, 13, "rm")
+    label(1132, 340, "Select all", blue)
+    label(1210, 340, "Invert selection", blue)
+    label(1430, 340, "X, Y (m)", muted, 12, "rm")
+    for i, (name, _, _) in enumerate(points[:5]):
+        y = 358+40*i
+        rect(1132, y, 312, 39, "#edf5ff" if focus == i else "#f4f4f4")
+        if focus == i:
+            rect(1132, y, 3, 39, blue)
+        rect(1145, y+12, 16, 16, blue if i in selected else white, muted)
+        if i in selected:
+            draw.line((1148, y+20, 1152, y+24, 1158, y+16), fill=white, width=2)
+        label(1173, y+20, name)
+        if i == 1 and running:
+            label(1240, y+20, "Target", purple, 12)
+        label(1430, y+20, coords[i], muted, 12, "rm")
+    rect(1439, 358, 5, 166, "#8d8d8d")
+    label(1132, 582, "Create task", ink, 14)
+    for i, mode in enumerate(["Point to point", "Loop", "Random"]):
+        active = i == {"loop": 1, "random": 2}.get(state, 0)
+        rect(1132+104*i, 602, 103, 32, "#393939" if active else "#e8e8e8")
+        label(1184+104*i, 618, mode, white if active else ink, 12, "mm")
+    if state == "loop":
+        label(1132, 658, "Rounds")
+        rect(1196, 642, 90, 32, "#f4f4f4")
+        label(1205, 658, "−     2     +")
+        label(1301, 658, "0 = continuous", muted, 12)
+    elif state == "random":
+        label(1132, 658, "3 checked   /   One visit per point")
+    else:
+        label(1132, 658, "Current pose   →   "+points[focus][0])
+    if live:
+        rect(1132, 681, 312, 87, "#fff1f1")
+        rect(1142, 693, 16, 16, white, muted)
+        label(1168, 701, "Live motion · I verified the robot, map and", ink, 12)
+        label(1168, 718, "target. I have exclusive control, the area is", ink, 12)
+        label(1168, 735, "clear and the emergency stop is within", ink, 12)
+        label(1168, 752, "reach.", ink, 12)
+        button(1132, 778, 312, "Start navigation", border)
+        label(1132, 834, "Confirm the on-site checks before starting.", muted, 12)
+        rect(1117, 854, 342, 76, "#f4f4f4")
+        label(1132, 874, "Current task", ink, 14)
+        label(1444, 874, "Idle", purple, 13, "rm")
+        label(1132, 901, "No active task")
+        return
+    button(1132, 684, 312, "Start navigation",
+           border if stopping else blue)
+    label(1132, 740, "Stopping navigation." if stopping else
+          "Starting will replace the current task." if running else "Select a target, then click Start navigation." if state == "hover" else "Visit each checked point once.", muted, 12)
+    rect(1117, 760, 342, 142, "#f4f4f4")
+    label(1132, 781, "Current task", ink, 14)
+    label(1444, 781, "Stopping" if stopping else "Running" if running else "Idle", purple, 13, "rm")
+    label(1132, 809, "Loop   /   Pick B   /   Point 2 of 3" if running else "No active task")
+    label(1132, 831, "Waiting for confirmation before Pack C" if stopping else
+          "Round 1 of 2    ·    8.40 m remaining" if running else "Select a row or check multiple points.", muted, 12)
+    button(1132, 850, 312, "Stop and cancel replacement" if stopping else "Stop navigation", danger if running else border)
+    label(1132, 918, "Path Properties", ink, 14)
+
+
+def page_robot_navigation():
+    for i, state in enumerate(("off", "hover", "loop", "stopping", "unconfirmed", "random", "live"), 1):
+        draw_robot_visualization_page(f"{i:02d}_{state}.png", "AGV-01", "192.168.1.101", 22,
+                                      "M000000000001", "Direct", "CONNECTED", navigation=state)
 
 
 def page_robot_visualization_direct_connected():
@@ -3114,6 +3287,10 @@ def page_blackbox_result_details():
 # Main
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
+    if sys.argv[1:] in ([], ["--navigation"], ["--robot-visualization"]):
+        page_robot_navigation()
+    if sys.argv[1:] == ["--navigation"]:
+        raise SystemExit(0)
     if sys.argv[1:] == ["--robot-visualization"]:
         page_robots_grid_view()
         page_robots_list_view()

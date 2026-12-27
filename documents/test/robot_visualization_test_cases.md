@@ -14,6 +14,8 @@
 需求来源：`documents/requirements/robot_visualization_requirements.md`。
 设计依据：`documents/design/robot_visualization_design.md`。
 
+[导航控制用例](robot_navigation_test.md)额外验证 Inspector 点位、共享底图和导航租约。原 WebSocket 只允许订阅和退订，Disconnect 保留监视隧道并停止本页任务。普通模式还用 NAV-PKG-01 验证真实后端连接本地设备服务及页面的启动、停止链路。
+
 ## 2. 测试策略与环境
 
 ### 2.1 测试替身

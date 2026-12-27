@@ -18,6 +18,8 @@ Solutions / <Solution name> / Robots / robot_visualization
 
 ## 2. 线框图索引
 
+新增 [Navigation control 七种状态](navigation/index.md)。原监视 WebSocket 保持只读；控制经独立后端接口工作。真机面板标记 Live robot，确认 Live motion 后才可手动启动。
+
 | 文件 | 场景 |
 | --- | --- |
 | `../01_grid_view.png` | 网格卡片中 Diagnostics 与 robot_visualization 均为图标按钮 |

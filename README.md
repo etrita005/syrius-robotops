@@ -13,7 +13,7 @@ RobotOps Studio provides a unified interface for managing multiple robots in the
 | **Solution Management** | Top-level organizational unit. All sub-resources (robots, upgrades, maps, configs, diagnostics, logs) belong to a solution. CRUD, clone, export/import (ZIP), active solution context, recent solutions. Robots support CSV template import and full-list CSV export with available basic info and L4T/Movebase/GGR versions. |
 | **Artifact Management** | Global shared resource store for immutable large files (firmware, maps, etc.). Upload with SHA-256 deduplication, reference counting, artifact selector for cross-module use. |
 | **Task Flow Engine** | DAG-based task execution engine (powered by `flowed`). Create, pause, resume, stop task flows. Built-in resolvers: SshCommandTask, GetRobotBasicInfoTask, GetBlackboxDeviceInfoTask (blackbox device id resolution, supports manual device ids without SSH), CollectBlackboxLogTask (MQTT-based blackbox log collection). SSE real-time status updates. Persistence and crash recovery for user flows. |
-| **Robot Visualization** | Read-only navigation observer opened from each robot's icon action. Automatically connects to the robot's Integration Service WebSocket, renders maps, pose, paths, lasers, sensors, markers, and images, and keeps manual Disconnect / Connect controls. Non-22 SSH robots use a page-owned local SSH forwarding tunnel managed by the backend. Saved Robots are not used. |
+| **Robot Visualization** | Read-only visualization WebSocket for maps, pose, paths, lasers, sensors, markers and images. Inspector supports live commissioning and simulated navigation on the same map. |
 
 ### Architecture
 
@@ -310,7 +310,7 @@ npm run test:e2e:debug     # Run in debug mode (step-through)
 
 The test runner (`playwright.config.ts`) automatically:
 1. Starts the mock backend on port 30002 with `--mock` flag
-2. Starts the Vite frontend dev server on port 5174 with `VITE_API_TARGET=http://localhost:30002`
+2. Starts the Vite frontend dev server on port 5174 with `VITE_API_TARGET=http://127.0.0.1:30002`
 3. Runs all test specs
 4. Stops both servers on completion
 
@@ -323,7 +323,7 @@ For debugging or iterative development, start servers manually then run tests:
 cd src/backend && npx tsx src/index.ts --port 30002 --mock
 
 # Terminal 2: Start frontend with proxy to mock backend
-cd src/frontend && VITE_API_TARGET=http://localhost:30002 npx vite --port 5174
+cd src/frontend && VITE_API_TARGET=http://127.0.0.1:30002 npx vite --port 5174
 
 # Terminal 3: Run E2E tests
 cd src/e2e-test && npx playwright test --config=playwright.manual.config.ts
@@ -339,6 +339,7 @@ Tests are organized by business module, mapping to `documents/test/` test cases:
 | Robot Management | `tests/robot-management.spec.ts` | 19 | TC-E2E-ROB-001 ~ 019, including power control, duplicate aliases, and automatic list recovery |
 | Robot Diagnostics | `tests/robot-diagnostics.spec.ts` | 5 | TC-DIAG-001 ~ 008 |
 | Robot Visualization | `tests/robot-visualization.spec.ts` | 8 | TC-E2E-RV-001 ~ 014, direct/tunnel sessions, reconnect, cleanup, concurrent tabs, Solution switching, and mobile controls |
+| Navigation control | `tests/robot-navigation.spec.ts` | 18 | [TC-E2E-NAV-001 ~ 018](documents/test/robot_navigation_test.md), live confirmation, simulated tasks and map matching |
 | Task Management | `tests/task-management.spec.ts` | 55 | TC-E2E-TASK-001 ~ 022, TC-E2E-STH-001 ~ 002, AE/GGR3/DB3/UAC/BBL suites |
 | Artifact Management | `tests/artifact-management.spec.ts` | 5 | TC-E2E-ART-001 ~ 005 |
 | System Logs | `tests/system-logs.spec.ts` | 7 | TC-E2E-SL-001 ~ 007 |
@@ -359,7 +360,8 @@ Shared fixtures and API utility helpers are in `fixtures/test-fixture.ts`.
 | Set Charging Thresholds | TC-STH-001 ~ TC-STH-006 | Four-threshold D-Bus set, 5 s sleep + GetThresholds read-back verification, validation before SSH, sudo-free single-retry execution, mock, flow integration |
 | Robot Diagnostics | [TC-DIAG-001 ~ 008](documents/test/robot_diagnostics_test_cases.md) | Model-specific instances, mocked WebSocket, range and intensity filters, raw sample counts, stop/retry/close |
 | Robot Visualization | [TC-RV / TC-E2E-RV](documents/test/robot_visualization_test_cases.md) | SSH tunnel lifecycle, session API, page auto/manual connection, cleanup, reference protocol/render regression |
-| E2E (Playwright) | TC-E2E-SOL/ROB/TASK/STH/ART/SL/CROSS/RV | Browser-based tests against the mock backend |
+| Navigation control | [NAV-INT-01 ~ 18](documents/test/robot_navigation_test.md) | Plans, cancellation, recovery, shared map interactions and loopback Marie HTTP, VRS gRPC and SSH tests |
+| E2E (Playwright) | TC-E2E-SOL/ROB/TASK/STH/ART/SL/CROSS/RV/NAV | Browser-based tests against the mock backend |
 
 Test case documents: `documents/test/solution_management_test_cases.md`, `documents/test/artifact_management_test_cases.md`, `documents/test/task_flow_engine_test_cases.md`, `documents/test/cross_module_test_cases.md`, `documents/test/blackbox_log_collection_test_cases.md`, `documents/test/robot_power_control_test_cases.md`, `documents/test/set_thresholds_test_cases.md`, `documents/test/robot_diagnostics_test_cases.md`, `documents/test/robot_visualization_test_cases.md`
 
@@ -399,7 +401,21 @@ Each section includes a full-page screenshot with a descriptive caption explaini
 
 ### Robot Visualization
 
-In the Robots grid or list, click the icon button whose tooltip is **Open robot visualization**, next to the Diagnostics icon. The page is read-only and replaces the Robots workspace rather than opening a modal. Its title shows `robot_visualization`, the robot alias, address, SSH port, WebSocket port `10081`, and ThingId once available. The page automatically connects after its connection channel is ready, while the **Disconnect** and **Connect** buttons remain available. Disconnect closes only the robot WebSocket and clears the latest robot data; the SSH tunnel stays ready so Connect can reuse it. Leaving or reloading the page closes the tunnel.
+In the Robots grid or list, click **Open robot visualization** next to Diagnostics. The page replaces the Robots workspace. Its title shows `robot_visualization`, robot alias, address, SSH port, WebSocket port `10081`, and ThingId once available. The read-only monitoring stream connects automatically. Disconnect requests a stop for this page's navigation task, closes the WebSocket and clears the latest data. Connect can reuse the existing SSH tunnel. Leaving or reloading the page closes the tunnel.
+
+**Live robot commissioning** starts in normal mode. Run the executable without `--mock` and use the local Studio address. Enable Global Map and turn on Inspector → Navigation control. The latest `slam_pose.sketch_id` must match exactly one Marie vector's `sketch_ids`. The first valid pose triggers a retry if needed. If `MAP_UNVERIFIED` persists, check localization and the active map association before refreshing. Turning on the panel and selecting points do not send commands.
+
+Use a dedicated, authorized test area. Verify robot identity, map alignment, localization and emergency stop access. Confirm that the robot is idle and that no other workstation, dispatcher or queued task can drive it. Keep control exclusive throughout the test. The inspected VRS implementation always returns an empty GetBehavior response, so Studio cannot certify remote ownership or a physical stop from that call. Never rely on the software stop in an emergency.
+
+**Live robot** identifies a real device. After selecting a target, check **Live motion** and click **Start navigation**. Confirm each new or replacement plan separately. The backend needs Marie HTTP 10039, VRS gRPC 10066 and visualization WS 10081. For a nonstandard SSH port, navigation requires a trusted fingerprint in `ROBOTOPS_VISUALIZATION_SSH_HOST_KEYS`. Keep workstation and robot clocks synchronized. A pose can take about five seconds to arrive. If you see **Stop unconfirmed**, treat the robot as potentially moving and verify it on site. A queued request may still run after a refused cancellation.
+
+**Navigation control** appears in the Inspector below Robot State. Click a name on the map or press Enter to select a row and switch to Point to point. Checked rows stay selected. The **Simulation** badge identifies simulated points.
+
+- **Point to point** uses the highlighted row. **Loop** follows checked points in list order for the specified number of rounds. Set rounds to 0 to continue until stopped. **Random** visits each checked point once. Loop and Random require at least two points.
+- Click **Start navigation** to submit. Editing a selection changes the next plan. A replacement waits for confirmation that the previous task has ended. A failed leg ends the task without retrying.
+- Closing Inspector keeps the task running. **Stop navigation** cancels the current task and any replacement. Turning the panel off also clears the selection. If a stop remains unconfirmed, check the robot on site and use **Retry stop** to verify the original task. The alert remains available after leaving the page.
+
+From `src/e2e-test`, run `npx playwright test tests/robot-navigation.spec.ts` for the isolated simulator with synthetic WebSocket frames. Override `E2E_BACKEND_PORT` and `E2E_FRONTEND_PORT` if the default ports are busy. `--mock` alone does not generate a visualization stream. The non-mock integration suite uses local Marie, VRS and visualization fixtures. Physical validation is a separate step under NAV-HW-01. See the [navigation design](documents/design/robot_navigation_design.md) and [screens](documents/ui-ux/solution-management/robots/robot-visualization/navigation/index.md).
 
 SSH port `22` robots connect directly to `ws://<address>:10081`. For other SSH ports the backend uses the configured robot SSH credentials to forward `127.0.0.1:<localPort>` to the robot's `127.0.0.1:10081`. It prefers local port `10081` and selects a free port when occupied. Open RobotOps on the backend's workstation using `localhost` or a loopback address. The page cancels its tunnel when it closes, including while SSH is starting; its 90-second heartbeat lease covers undelivered close requests. View switches do not reuse a previous robot, and camera streams start off on each entry. Saved Robots is intentionally removed.
 

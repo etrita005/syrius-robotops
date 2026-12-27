@@ -4,6 +4,8 @@ import { ArrowLeft, Image, Layers, Plug, SettingsAdjust, SidePanelOpen } from "@
 import { ImagePanel } from "./components/ImagePanel";
 import { LayerPanel } from "./components/LayerPanel";
 import { MainView } from "./components/MainView";
+import { NavigationControlPanel } from "./components/NavigationControlPanel";
+import { useNavigationControl } from "./hooks/useNavigationControl";
 import { MarkerPanel } from "./components/MarkerPanel";
 import { PathPropertiesPanel } from "./components/PathPropertiesPanel";
 import { RobotConnectionPanel } from "./components/RobotConnectionPanel";
@@ -49,8 +51,13 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
   const isMobile = useMediaQuery("(max-width: 760px)");
   const isCompact = useMediaQuery("(max-width: 1100px)");
 
-  const { session, tunnelState, preparing, prepareError, onConnect, onDisconnect } =
+  const { session, tunnelState, preparing, prepareError, onConnect, onDisconnect, attemptId } =
     useVisualizationConnection(solutionId, robotId, robot, robotState.invalidated);
+  const navigation = useNavigationControl(
+    solutionId, robotId,
+    session && robot && !robotState.invalidated && !robotState.error && status.state === "connected" ? attemptId ?? "" : "",
+    configs.global_map?.visible && configs.global_map.opacity > 0,
+  );
 
   useEffect(() => {
     for (const key of LEGACY_PROFILE_KEYS) {
@@ -111,7 +118,7 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
       preparing={preparing}
       prepareError={prepareError}
       onConnect={onConnect}
-      onDisconnect={onDisconnect}
+      onDisconnect={() => { navigation.control.off(); onDisconnect(); }}
     />
   );
 
@@ -120,6 +127,7 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
   const inspector = (
     <>
       <RobotStatePanel robotName={alias} />
+      <NavigationControlPanel model={navigation} />
       <PathPropertiesPanel configs={configs} />
       <SensorStatusPanel />
       <ShadowPanel filter={shadowFilter} onFilterChange={setShadowFilter} />
@@ -160,7 +168,7 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
           size="sm"
           renderIcon={ArrowLeft}
           data-testid="robot-visualization-back"
-          onClick={onBack}
+          onClick={() => { navigation.control.off(); onBack(); }}
         >
           Back to Robots
         </Button>
@@ -213,6 +221,7 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
 
           <main className="center-stage">
             <StageHeader
+              navigation={navigation}
               robotName={alias}
               robotUrl={webSocketUrl ?? ""}
               imageStreams={imageStreams}
@@ -220,6 +229,7 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
               onOpenInspector={() => setSheet("inspector")}
             />
             <MainView
+              navigation={navigation.map}
               key={`${solutionId}:${robotId}`}
               configs={configs}
               status={status}
