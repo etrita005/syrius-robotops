@@ -15,5 +15,5 @@ export function decodePose(value: unknown): Pose2f {
   if (record.sketch_id !== undefined && sketchId === undefined) {
     throw new Error("pose sketch_id must be a string");
   }
-  return { timestamp, x, y, theta };
+  return { timestamp, x, y, theta, ...(sketchId !== undefined ? { sketch_id: sketchId } : {}) };
 }

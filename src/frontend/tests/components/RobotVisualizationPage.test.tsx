@@ -50,11 +50,14 @@ vi.mock("../../src/components/robots/robot-visualization/state/connectionManager
     connect: mocks.connect,
     disconnect: mocks.disconnect,
     setDesiredTopics: mocks.setDesiredTopics,
+    onStatus: () => () => {},
+    getStatus: () => mocks.status,
   },
 }));
 vi.mock("../../src/components/robots/robot-visualization/state/latestDataStore", () => ({
-  latestDataStore: { clear: mocks.latestClear },
+  latestDataStore: { clear: mocks.latestClear, subscribe: () => () => {}, getStatus: () => "waiting" },
 }));
+vi.mock("../../src/api/sseClient.js", () => ({ subscribeNavigation: () => () => {} }));
 vi.mock("../../src/components/robots/robot-visualization/state/statsStore", () => ({
   statsStore: { reset: mocks.statsReset },
 }));

@@ -143,7 +143,7 @@ export function RobotConnectionPanel({
             ? tunnelState === "READY"
               ? "Disconnected. The SSH tunnel remains ready while this page is open."
               : "Disconnected. Use Connect to resume visualization."
-            : "Read-only visualization. No robot control commands are available."}
+            : "The visualization WebSocket only receives robot data."}
         </p>
       </div>
     </section>

@@ -450,6 +450,8 @@ export class RobotService {
     return stored;
   }
 
+  onIdentityChange?: (solutionId: string, robotId: string) => void;
+
   async update(
     solutionId: string,
     robotId: string,
@@ -508,6 +510,7 @@ export class RobotService {
     await this.obs.putJson(`v1/solutions/${solutionId}/robots/${robotId}`, updated);
 
     existingRobots.set(robotId, updated);
+    if (current.address !== updated.address || current.port !== updated.port) this.onIdentityChange?.(solutionId, robotId);
 
     const addressChanged = resolvedPatch.address !== undefined || resolvedPatch.port !== undefined;
     if (addressChanged) {
@@ -537,6 +540,7 @@ export class RobotService {
     await this.obs.deletePath(`v1/solutions/${solutionId}/robots/${robotId}`);
 
     this.solutionRobots.get(solutionId)?.delete(robotId);
+    this.onIdentityChange?.(solutionId, robotId);
 
     const infoKey = buildRobotInfoKey(solutionId, robotId);
     const swKey = buildRobotSoftwareInfoKey(solutionId, robotId);

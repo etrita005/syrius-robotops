@@ -20,13 +20,8 @@ export function isVisualizationSessionPath(path: string): boolean {
   return /^\/api\/solutions\/[^/]+\/robots\/[^/]+\/visualization\/session(?:\/|$)/.test(path);
 }
 
-export function createRobotVisualizationRoutes(
-  service: RobotVisualizationService,
-  peerAddress?: (context: Context) => string | undefined,
-): Hono {
-  const router = new Hono();
-
-  router.use("/:robotId/visualization/session/*", async (c, next) => {
+export function localOriginOnly(peerAddress?: (context: Context) => string | undefined) {
+  return async (c: Context, next: () => Promise<void>) => {
     const url = new URL(c.req.url);
     const origin = c.req.header("Origin");
     const fetchSite = c.req.header("Sec-Fetch-Site");
@@ -38,7 +33,16 @@ export function createRobotVisualizationRoutes(
       return c.json({ error: "VISUALIZATION_LOCAL_ORIGIN_REQUIRED", message: "Open RobotOps from its local workstation address." }, 403);
     }
     await next();
-  });
+  };
+}
+
+export function createRobotVisualizationRoutes(
+  service: RobotVisualizationService,
+  peerAddress?: (context: Context) => string | undefined,
+): Hono {
+  const router = new Hono();
+
+  router.use("/:robotId/visualization/session/*", localOriginOnly(peerAddress));
 
   router.post("/:robotId/visualization/session", async (c) => {
     const solutionId = c.req.param("solutionId")!;

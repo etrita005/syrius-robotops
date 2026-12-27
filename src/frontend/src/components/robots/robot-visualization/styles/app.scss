@@ -1875,7 +1875,8 @@
   .sheet-layer {
     position: fixed;
     inset: 0;
-    z-index: 1000;
+    // Cover the Carbon shell header, including its wrapped mobile navigation.
+    z-index: 10000;
     display: flex;
     align-items: flex-end;
     justify-content: center;
@@ -2482,6 +2483,8 @@
     margin: 8px 0;
     color: var(--rv-text-2);
     font-size: 11px;
+    .connection-pill { color: var(--rv-text); }
+    .connection-pill.error { color: var(--rv-red); }
   }
 
   .rv-tunnel-state {

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { SidePanelOpen } from "@carbon/icons-react";
+import type { NavigationPanelModel } from "../hooks/useNavigationControl";
+import { taskSummary } from "./NavigationControlPanel";
 
 interface Props {
+  navigation: NavigationPanelModel;
   /** Human-readable active robot profile name. */
   robotName: string;
   /** WebSocket endpoint shown as secondary context. */
@@ -35,6 +38,7 @@ function endpointLabel(url: string): string {
  *       header so higher-frequency render code is not re-rendered.
  */
 export function StageHeader({
+  navigation,
   robotName,
   robotUrl,
   imageStreams,
@@ -47,6 +51,51 @@ export function StageHeader({
     const timer = setInterval(() => setClock(utcClock()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  const { status, control, submitting } = navigation;
+  if (submitting || (status && status.state !== "Idle" && (navigation.enabled || control.active))) {
+    const unconfirmed = status?.state === "Unconfirmed";
+    return (
+      <div className={`stage-header nav-stage${unconfirmed ? " nav-risk" : ""}`}>
+        <span>
+          {unconfirmed
+            ? `${robotName} / Stop unconfirmed`
+            : submitting && !control.active
+              ? "Starting"
+              : `${status?.state} / ${status && taskSummary(status)}`}
+        </span>
+        {showInspectorAction && (
+          <button type="button" className="stage-action" onClick={onOpenInspector}>
+            <SidePanelOpen size={16} />
+            Inspector
+          </button>
+        )}
+        {unconfirmed ? (
+          <button
+            type="button"
+            className="nav-stop"
+            data-testid="navigation-stage-retry"
+            disabled={navigation.stopping || status.observer}
+            onClick={control.verify}
+          >
+            Retry stop
+          </button>
+        ) : (
+          (control.active || submitting) && (
+            <button
+              type="button"
+              className="nav-stop"
+              data-testid="navigation-stage-stop"
+              disabled={!control.canStop}
+              onClick={control.stop}
+            >
+              Stop navigation
+            </button>
+          )
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="stage-header">
@@ -61,9 +110,7 @@ export function StageHeader({
       </div>
       <div className="stage-meta">
         <span className="meta-chip">Low bandwidth</span>
-        <span className="meta-chip">
-          Imagery {imageStreams} on
-        </span>
+        <span className="meta-chip">Imagery {imageStreams} on</span>
         <time className="stage-clock" dateTime={new Date().toISOString()}>
           {clock}
         </time>

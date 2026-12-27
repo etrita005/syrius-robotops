@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { Button } from "@carbon/react";
 import {
   Camera,
@@ -18,12 +18,19 @@ import { SceneController } from "../render/SceneController";
 import type { GridMapData, LaserFrame, Pose2f } from "../types/dds";
 import type { LayerConfig, SampleStatus } from "../types/visualization";
 import type { ConnectionStatus } from "../state/connectionManager";
+import type { NavigationMapProps } from "../hooks/useNavigationControl";
+import "../styles/navigation-map.scss";
 
 interface Props {
   configs: Record<string, LayerConfig>;
   status: ConnectionStatus;
   theme: "light" | "dark";
   shadowFilter?: string;
+  navigation?: NavigationMapProps;
+}
+
+function mapButton(target: EventTarget | null) {
+  return target instanceof Element ? target.closest<HTMLButtonElement>(".nav-label-row > button") : null;
 }
 
 interface MapInfo {
@@ -122,7 +129,7 @@ function statusLabel(status: SampleStatus): string {
  *       rendering stays inside SceneController. Screenshot export composes only
  *       the visible scene, visible-layer legend, map frame, and metric scale.
  */
-export function MainView({ configs, status, theme, shadowFilter = "" }: Props) {
+export function MainView({ configs, status, theme, shadowFilter = "", navigation }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<SceneController | null>(null);
   const configsRef = useRef(configs);
@@ -137,14 +144,19 @@ export function MainView({ configs, status, theme, shadowFilter = "" }: Props) {
   const [telemetry, setTelemetry] = useState<Telemetry>(readTelemetry);
   const [scale, setScale] = useState<{ meters: number; pixels: number } | null>(null);
   const [rotation, setRotation] = useState(0);
-  const drag = useRef<{ id: number; x: number; y: number; mode: "pan" | "rotate" | "measure" } | null>(
-    null,
-  );
+  const drag = useRef<{
+    id: number; x: number; y: number; mode: "pan" | "rotate" | "measure";
+    candidate?: HTMLButtonElement | null;
+    scroll?: HTMLElement | null;
+  } | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const lastActivation = useRef<{ id: string; at: number } | null>(null);
+  const lastTap = useRef<{ x: number; y: number; at: number } | null>(null);
 
   configsRef.current = configs;
   themeRef.current = theme;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     let scene: SceneController;
@@ -158,6 +170,8 @@ export function MainView({ configs, status, theme, shadowFilter = "" }: Props) {
     scene.setTheme(themeRef.current);
     setRotation(normalizeDegrees(scene.getRotationDegrees()));
     const zoomOnWheel = (event: WheelEvent) => {
+      if (drag.current) drag.current.candidate = null;
+      if (event.target instanceof Element && event.target.closest(".nav-label.expanded")) return;
       if (event.deltaY === 0) return;
       event.preventDefault();
       scene.zoomBy(Math.exp(-Math.sign(event.deltaY) * 0.18), {
@@ -166,20 +180,35 @@ export function MainView({ configs, status, theme, shadowFilter = "" }: Props) {
       });
     };
     container.addEventListener("wheel", zoomOnWheel, { passive: false });
+    const resetGesture = () => {
+      drag.current = null;
+      pointers.current.clear();
+    };
+    window.addEventListener("blur", resetGesture);
     const unsubscribe = latestDataStore.subscribe((topic, sample) => {
       scene.updateTopic(topic, sample);
     });
     return () => {
       container.removeEventListener("wheel", zoomOnWheel);
+      window.removeEventListener("blur", resetGesture);
       unsubscribe();
       scene.dispose();
       sceneRef.current = null;
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     sceneRef.current?.setLayerConfigs(configs);
   }, [configs]);
+
+  useLayoutEffect(() => {
+    sceneRef.current?.setNavigation(status.state === "connected" ? navigation : undefined);
+  }, [navigation, status.state]);
+
+  useLayoutEffect(() => {
+    if (drag.current) drag.current.candidate = null;
+    lastActivation.current = null;
+  }, [navigation?.version, measuring, status.state]);
 
   useEffect(() => {
     sceneRef.current?.setTheme(theme);
@@ -236,22 +265,66 @@ export function MainView({ configs, status, theme, shadowFilter = "" }: Props) {
     setRotation(normalizeDegrees(scene.getRotationDegrees()));
   };
 
+  const activate = (button: HTMLButtonElement, pointer?: PointerEvent<HTMLDivElement>) => {
+    if (!navigation || measuring || status.state !== "connected" || !containerRef.current?.contains(button) ||
+        button.dataset.version !== navigation.version) return;
+    const at = performance.now();
+    // Reprioritizing labels or expanding a cluster can move a different name under a double tap.
+    const previous = lastTap.current;
+    if (pointer && previous && at - previous.at < 500 &&
+        Math.hypot(pointer.clientX - previous.x, pointer.clientY - previous.y) <= 4) return;
+    if (button.dataset.cluster) {
+      if (pointer) lastTap.current = { x: pointer.clientX, y: pointer.clientY, at };
+      sceneRef.current?.toggleNavigationCluster(button.dataset.cluster);
+      return;
+    }
+    const id = button.dataset.point;
+    if (!id || navigation.disabled || button.getAttribute("aria-disabled") === "true" || !navigation.points.some(p => p.id === id)) return;
+    if (lastActivation.current?.id === id && at - lastActivation.current.at < 500) return;
+    lastActivation.current = { id, at };
+    if (pointer) lastTap.current = { x: pointer.clientX, y: pointer.clientY, at };
+    navigation.onFocus(id);
+  };
+
   const startDrag = (event: PointerEvent<HTMLDivElement>) => {
     const rightButton = event.button === 2;
-    if (!sceneRef.current || (event.button !== 0 && !rightButton) || drag.current) return;
-    event.currentTarget.focus();
+    if (!sceneRef.current) return;
+    if (drag.current) drag.current.candidate = null;
+    if (event.button !== 0 && !rightButton) return;
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     event.currentTarget.setPointerCapture(event.pointerId);
+    if (pointers.current.size > 1) {
+      drag.current = null;
+      return;
+    }
+    const mode = rightButton || event.shiftKey ? "rotate" : measuring ? "measure" : "pan";
+    const button = mode === "pan" && event.isPrimary ? mapButton(event.target) : null;
+    const candidate = button?.dataset.cluster || !navigation?.disabled ? button : null;
+    (candidate ?? event.currentTarget).focus({ preventScroll: true });
     drag.current = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      mode: rightButton || event.shiftKey ? "rotate" : measuring ? "measure" : "pan",
+      mode, candidate,
+      scroll: event.pointerType === "touch" && event.target instanceof Element ? event.target.closest<HTMLElement>(".nav-label.expanded") : null,
     };
   };
 
   const movePointer = (event: PointerEvent<HTMLDivElement>) => {
     const scene = sceneRef.current;
     if (!scene) return;
+    const previous = pointers.current.get(event.pointerId);
+    if (previous) {
+      const next = { x: event.clientX, y: event.clientY };
+      pointers.current.set(event.pointerId, next);
+      if (pointers.current.size === 2) {
+        const other = [...pointers.current.values()].find(p => p !== next)!;
+        const before = Math.hypot(previous.x - other.x, previous.y - other.y);
+        const after = Math.hypot(next.x - other.x, next.y - other.y);
+        if (before && after) scene.zoomBy(after / before, { x: (next.x + other.x) / 2, y: (next.y + other.y) / 2 });
+        return;
+      }
+    }
     const active = drag.current;
     if (!active || active.mode === "measure") {
       if (measuring) scene.previewMeasurement(event.clientX, event.clientY);
@@ -259,9 +332,16 @@ export function MainView({ configs, status, theme, shadowFilter = "" }: Props) {
     }
     if (active.id !== event.pointerId) return;
     const { clientX: x, clientY: y } = event;
+    if (active.candidate) {
+      if (event.shiftKey) active.mode = "rotate";
+      if (!event.shiftKey && event.buttons === 1 && Math.hypot(x - active.x, y - active.y) <= 4) return;
+      active.candidate = null;
+    }
     if (active.mode === "rotate") {
       scene.rotateBy((x - active.x) * 0.01);
       syncRotation();
+    } else if (active.scroll && active.scroll.scrollHeight > active.scroll.clientHeight) {
+      active.scroll.scrollTop += active.y - y;
     } else if (x !== active.x || y !== active.y) {
       stopFollowing();
       scene.pan(active.x, active.y, x, y);
@@ -270,10 +350,21 @@ export function MainView({ configs, status, theme, shadowFilter = "" }: Props) {
     active.y = y;
   };
 
+  const cancelDrag = (event: PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(event.pointerId);
+    if (drag.current?.id === event.pointerId) drag.current = null;
+  };
+
   const finishDrag = (event: PointerEvent<HTMLDivElement>) => {
     const active = drag.current;
+    cancelDrag(event);
     if (active?.id !== event.pointerId) return;
-    drag.current = null;
+    if (active.candidate && event.isPrimary && event.button === 0 && !event.shiftKey &&
+        Math.hypot(event.clientX - active.x, event.clientY - active.y) <= 4 &&
+        mapButton(document.elementFromPoint(event.clientX, event.clientY)) === active.candidate) {
+      activate(active.candidate, event);
+      return;
+    }
     if (
       active.mode !== "measure" ||
       !measuring ||
@@ -299,6 +390,7 @@ export function MainView({ configs, status, theme, shadowFilter = "" }: Props) {
       const scene = sceneRef.current;
       const dataUrl = scene?.screenshot();
       if (!scene || !dataUrl) return;
+      const drawLabels = scene.navigationSnapshot();
       const image = await loadImage(dataUrl);
       const canvas = document.createElement("canvas");
       canvas.width = image.width;
@@ -332,6 +424,7 @@ export function MainView({ configs, status, theme, shadowFilter = "" }: Props) {
       context.stroke();
       context.fillStyle = "#f1c21b";
       context.fillText(`${meters} m`, canvas.width - 24 - pixels, y - 8);
+      drawLabels?.(context);
 
       const link = document.createElement("a");
       link.href = canvas.toDataURL("image/png");
@@ -375,12 +468,23 @@ export function MainView({ configs, status, theme, shadowFilter = "" }: Props) {
         tabIndex={0}
         aria-label="Map viewport"
         onPointerDown={startDrag}
-        onContextMenu={(event) => event.preventDefault()}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") sceneRef.current?.toggleNavigationCluster();
+          if ((event.shiftKey || event.key === "Escape") && drag.current) drag.current.candidate = null;
+          const button = mapButton(event.target);
+          if (button && event.key === "Enter") {
+            event.preventDefault();
+            if (!event.repeat && !event.shiftKey && !pointers.current.size) activate(button);
+          }
+        }}
+        onContextMenu={(event) => {
+          if (drag.current) drag.current.candidate = null;
+          event.preventDefault();
+        }}
         onPointerMove={movePointer}
         onPointerUp={finishDrag}
-        onLostPointerCapture={(event) => {
-          if (drag.current?.id === event.pointerId) drag.current = null;
-        }}
+        onPointerCancel={cancelDrag}
+        onLostPointerCapture={cancelDrag}
       />
 
       {error ? <div className="scene-error">{error}</div> : null}

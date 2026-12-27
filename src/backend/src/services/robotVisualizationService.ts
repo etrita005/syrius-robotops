@@ -60,6 +60,8 @@ export class RobotVisualizationService {
   constructor(
     private readonly robotService: Pick<RobotService, "get" | "getRobotInfo">,
     private readonly tunnelManager: TunnelManager,
+    private readonly onPageClose?: (scope: { solutionId: string; robotId: string }, page: string) => void,
+    private readonly onPageOpen?: (scope: { solutionId: string; robotId: string }, page: string, robot: VisualizationRobotSnapshot, webSocketUrl: string) => void,
   ) {
     this.closedPages = new LRUCache({ max: 1024, ttl: tunnelManager.leaseTimeoutMs });
   }
@@ -91,11 +93,13 @@ export class RobotVisualizationService {
     };
 
     if (info.port === 22) {
+      const webSocketUrl = `ws://${version === 6 ? `[${info.address}]` : info.address}:${VISUALIZATION_PORT}`;
+      this.onPageOpen?.({ solutionId, robotId }, pageInstanceId, robot, webSocketUrl);
       return {
         sessionId: null,
         transport: "DIRECT",
         robot,
-        webSocketUrl: `ws://${version === 6 ? `[${info.address}]` : info.address}:${VISUALIZATION_PORT}`,
+        webSocketUrl,
         tunnel: null,
       };
     }
@@ -111,11 +115,13 @@ export class RobotVisualizationService {
       throw new VisualizationSshFailedError(tunnel.error ?? "Failed to establish SSH tunnel.");
     }
 
+    const webSocketUrl = `ws://${tunnel.localHost}:${tunnel.localPort}`;
+    this.onPageOpen?.({ solutionId, robotId }, pageInstanceId, robot, webSocketUrl);
     return {
       sessionId: tunnel.id,
       transport: "SSH_TUNNEL",
       robot,
-      webSocketUrl: `ws://${tunnel.localHost}:${tunnel.localPort}`,
+      webSocketUrl,
       tunnel: {
         state: tunnel.state,
         localHost: tunnel.localHost,
@@ -170,6 +176,7 @@ export class RobotVisualizationService {
     const pageInstanceId = requirePageInstanceId(page);
     // Remember a close that arrives before the corresponding create request.
     this.closedPages.set(this.pageKey(solutionId, robotId, pageInstanceId), true);
+    this.onPageClose?.({ solutionId, robotId }, pageInstanceId);
     await this.tunnelManager.closePage(solutionId, robotId, pageInstanceId);
   }
 

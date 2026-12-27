@@ -1,0 +1,112 @@
+.scene-container .navigation-map {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+
+  .nav-label {
+    position: absolute;
+    top: 0;
+    left: 0;
+
+    &::before {
+      content: "";
+      position: absolute;
+      top: 22px;
+      left: 50%;
+      width: var(--leader);
+      height: 1px;
+      background: #8d8d8d;
+      transform-origin: left;
+      transform: rotate(var(--angle));
+    }
+
+    &.expanded {
+      pointer-events: auto;
+      overflow: auto;
+      overscroll-behavior: contain;
+      z-index: 2;
+      box-shadow: 0 2px 8px #0003;
+      &::before {
+        display: none;
+      }
+
+      .nav-label-row {
+        height: auto;
+        min-height: 44px;
+        button {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+      }
+    }
+  }
+
+  .nav-label-row {
+    position: relative;
+    box-sizing: border-box;
+    height: 44px;
+    padding: 2px 7px;
+    background: var(--rv-surface);
+    border: 1px solid var(--rv-border-strong);
+    color: var(--rv-text);
+    white-space: nowrap;
+
+    &.focused {
+      border-color: var(--rv-blue);
+      background: color-mix(in srgb, var(--rv-blue) 12%, var(--rv-surface));
+    }
+
+    &.target::after {
+      content: "Target";
+      position: absolute;
+      right: 5px;
+      top: 5px;
+      color: #fff;
+      background: #6929c4;
+      padding: 1px 4px;
+      font: 11px/15px var(--rv-font-sans);
+    }
+
+    &.target button {
+      max-width: calc(100% - 46px);
+    }
+
+    button {
+      display: block;
+      padding: 0;
+      background: none;
+      color: inherit;
+      border: none;
+      max-width: 100%;
+      font: 13px/21px var(--rv-font-sans);
+      text-overflow: ellipsis;
+      overflow: hidden;
+      white-space: pre;
+    }
+
+    span {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font: 11px/16px var(--rv-font-mono);
+      color: var(--rv-text-2);
+    }
+  }
+}
+
+.scene-container:not(.measuring) .navigation-map button:not([aria-disabled="true"]) {
+  pointer-events: auto;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--rv-focus);
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--rv-focus);
+  }
+}

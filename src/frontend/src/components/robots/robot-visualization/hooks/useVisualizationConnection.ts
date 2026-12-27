@@ -39,7 +39,7 @@ const initialState: ConnectionState = {
 };
 const sessionUnavailable = "Visualization session is unavailable or expired. Connect to reconnect.";
 
-function createPageInstanceId(): string {
+export function createPageInstanceId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
@@ -61,7 +61,7 @@ export function useVisualizationConnection(
     const attempt = page.attempt;
     page.attempt = undefined;
     attempt?.controller.abort();
-    if (!attempt || attempt.session?.transport === "DIRECT") return;
+    if (!attempt) return;
     page.closing = closeVisualizationPage(solutionId, robotId, attempt.id, beacon).catch(() => {
       // The server lease handles an undelivered close.
     });
@@ -218,5 +218,5 @@ export function useVisualizationConnection(
     else void establish(page, robot);
   };
 
-  return { ...state, onConnect, onDisconnect };
+  return { ...state, onConnect, onDisconnect, attemptId: active.current?.attempt?.id };
 }

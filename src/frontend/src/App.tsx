@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   Header,
   HeaderName,
@@ -22,6 +22,7 @@ import { useArtifacts } from "./hooks/useArtifacts.js";
 import { RecentSolutionsDropdown } from "./components/common/RecentSolutionsDropdown.js";
 import { useRecentSolutions } from "./hooks/useRecentSolutions.js";
 import RobotsView from "./components/robots/RobotsView.js";
+import { NavigationAlerts } from "./components/robots/robot-visualization/state/navigationAlerts.js";
 import TasksView from "./components/tasks/TasksView.js";
 import { SystemLogsView } from "./components/system-logs/SystemLogsView.js";
 import { activeSolutionManager } from "./state/activeSolutionManager.js";
@@ -180,6 +181,7 @@ export default function App() {
   return (
     <ToastProvider>
       <Theme theme={theme}>
+        <NavigationAlerts />
         <style>{`
           .cds--header__nav {
             display: flex !important;

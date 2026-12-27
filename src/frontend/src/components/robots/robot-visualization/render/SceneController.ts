@@ -15,6 +15,8 @@ import type {
 import type { LayerConfig, TopicSample } from "../types/visualization";
 import { PoseHistory } from "../utils/geometry";
 import { GridMapLayer } from "./layers/GridMapLayer";
+import { NavigationPointsLayer } from "./layers/NavigationPointsLayer";
+import type { NavigationMapProps } from "../hooks/useNavigationControl";
 import type { GridTheme } from "./layers/gridPalette";
 import { HelpersLayer } from "./HelpersLayer";
 import { LaserLayer } from "./layers/LaserLayer";
@@ -56,6 +58,9 @@ export class SceneController {
   private readonly previewLayers = new Map<string, PreviewMapLayer>();
   private readonly pathLayers = new Map<string, PathLayer>();
   private readonly robotLayer: RobotLayer;
+  private readonly navigationLayer: NavigationPointsLayer;
+  private navigation?: NavigationMapProps;
+  private globalMapReady = false;
   private readonly laserLayer: LaserLayer;
   private readonly shadowLayer: ShadowLayer;
   private readonly helpers: HelpersLayer;
@@ -86,6 +91,7 @@ export class SceneController {
     this.renderer.setSize(container.clientWidth || 800, container.clientHeight || 600);
     this.renderer.domElement.setAttribute("data-testid", "scene-canvas");
     container.appendChild(this.renderer.domElement);
+    this.navigationLayer = new NavigationPointsLayer(this.scene, container, this.renderer.getPixelRatio());
 
     this.camera = new THREE.OrthographicCamera(-20, 20, 20, -20, 0.1, 1000);
     this.camera.position.set(0, 0, 100);
@@ -166,6 +172,10 @@ export class SceneController {
 
   updateTopic(topic: string, sample: TopicSample): void {
     if (this.disposed) return;
+    if (topic === "nav_global_map" && sample.status !== "valid") {
+      this.globalMapReady = false;
+      this.navigationLayer.clear();
+    }
     if (sample.status === "waiting" || sample.status === "cleared") {
       this.clearTopic(topic);
       return;
@@ -207,6 +217,10 @@ export class SceneController {
     if (grid) {
       const map = sample.value as GridMapData;
       grid.update(map, this.configs[layerId] ?? this.fallbackConfig());
+      if (topic === "nav_global_map") {
+        this.globalMapReady = grid.group.children.length > 0;
+        this.setNavigation(this.navigation);
+      }
       this.addMapBounds(map);
       return;
     }
@@ -235,6 +249,22 @@ export class SceneController {
   setLayerConfigs(configs: Record<string, LayerConfig>): void {
     this.configs = configs;
     this.applyConfigs();
+    this.setNavigation(this.navigation);
+  }
+
+  setNavigation(nav?: NavigationMapProps): void {
+    if (this.disposed) return;
+    this.navigation = nav;
+    const map = this.configs.global_map;
+    this.navigationLayer.update(this.globalMapReady && map?.visible && map.opacity > 0 ? nav : undefined);
+  }
+
+  toggleNavigationCluster(id?: string): void {
+    this.navigationLayer.toggleCluster(id);
+  }
+
+  navigationSnapshot() {
+    return this.navigationLayer.snapshot();
   }
 
   setHelpersVisible(grid: boolean, axes: boolean): void {
@@ -369,6 +399,10 @@ export class SceneController {
 
   clearTopic(topic: string): void {
     switch (topic) {
+      case "nav_global_map":
+        this.globalMapReady = false;
+        this.setNavigation(undefined);
+        break;
       case "nav_marker_pose":
       case "slam_mapping_marker_pose":
         this.updateMapMarkers(TOPICS_BY_WS.get(topic)?.layerId ?? "", []);
@@ -428,6 +462,8 @@ export class SceneController {
   dispose(): void {
     this.disposed = true;
     this.scheduler.stop();
+    this.navigation = undefined;
+    this.navigationLayer.clear();
     if (this.staleTimer) clearInterval(this.staleTimer);
     this.resizeObserver?.disconnect();
     window.removeEventListener("resize", this.onWindowResize);
@@ -627,6 +663,13 @@ export class SceneController {
       this.camera.position.y = this.currentPose.y;
     }
     this.renderer.render(this.scene, this.camera);
+    if (this.navigation?.points.length) {
+      const robot = this.robotLayer.group;
+      const markers = this.markerLayers.get("map_markers");
+      const vertex = markers?.visible && markers.geometry.getAttribute("position");
+      this.navigationLayer.render(this.camera, robot.visible ? robot.position : undefined,
+        vertex ? { x: vertex.getX(0), y: vertex.getY(0) } : undefined);
+    }
   }
 
   private addMapBounds(map: GridMapData): void {
