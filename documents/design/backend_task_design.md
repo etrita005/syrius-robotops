@@ -1194,7 +1194,7 @@ Same as `SshCommandTask`.
 - Combined command is wrapped in `sh -c '...'` and executed with `sudo`.
 - At runtime it checks `adb devices` for an already-authorized device (`\s+device$`):
   - **Authorized path**: stop kuaye service, install APK, restart kuaye service.
-  - **Unauthorized path**: reset ADB auth directory and ADB server, wait 3 seconds, stop kuaye service, install APK, restart kuaye service.
+  - **Unauthorized path**: reset ADB auth directory and ADB server, fix `~/.android/` ownership to `developer:developer`, wait 3 seconds, stop kuaye service, install APK, restart kuaye service.
 - ADB reset steps run only when no authorized device is detected, avoiding unnecessary re-authorization prompts on robots that auto-authorize.
 - Uses `-d` (downgrade) and `-r` (replace/overwrite) flags
 - The final `rm -f /tmp/app_package.apk || true` cleanup runs in both branches
