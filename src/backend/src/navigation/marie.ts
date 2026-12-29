@@ -29,6 +29,7 @@ export class MarieHttp {
         redirect: 'error',
         ...(body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
       });
+      if (body && [502, 503, 504].includes(response.status)) throw new NavigationError(503, 'ROUTE_UNAVAILABLE');
       if (response.status !== 200 || !response.body) throw new Error();
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -42,8 +43,11 @@ export class MarieHttp {
       }
       const raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
       return { raw, data: JSON.parse(raw) as unknown };
-    } catch {
-      throw new Error('MARIE_REQUEST_FAILED');
+    } catch (error) {
+      if (error instanceof NavigationError) throw error;
+      if (body && abort.signal.aborted && !this.signal.aborted) throw new NavigationError(503, 'ROUTE_TIMEOUT');
+      if (!body) throw new Error('MARIE_REQUEST_FAILED');
+      throw new NavigationError(503, 'MARIE_REQUEST_FAILED');
     } finally {
       clearTimeout(timer);
       this.signal.removeEventListener('abort', cancel);
@@ -145,6 +149,8 @@ export class MarieHttp {
       multi_targets_strategy: 'closest',
       preference: 'fastest',
     });
+    const routeError = field(data, 'error');
+    if (routeError === 'NO_PATH' || field(routeError, 'code') === 'NO_PATH') throw new NavigationError(503, 'NO_PATH');
     const features = field(data, 'features');
     if (
       field(data, 'error') ||

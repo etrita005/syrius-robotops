@@ -13,9 +13,9 @@ import { digest } from './points.js';
 import type { Point } from './types.js';
 
 export type Scope = { solutionId: string; robotId: string };
-export type Pending = Scope & { deviceKey: string; behaviorId: string; taskId: string; target: Point };
+export type Pending = Scope & { deviceKey: string; behaviorId: string; taskId: string; target: Point; phase?: string };
 
-// Never persist a lease, route or resumable plan.
+// Never persist a route or resumable plan.
 export class PendingStore {
   readonly records = new Map<string, Pending>();
   constructor(private readonly directory?: string) {

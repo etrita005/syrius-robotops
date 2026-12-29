@@ -25,7 +25,17 @@ const frames: Record<string, unknown> = {
   nav_marker_pose: { poses: [{ ...anchor, z: 0, qx: 0, qy: 0, qz: 0, qw: 1 }] },
 };
 
-type DeviceCall = { type: string; at: number; offset?: number; behaviorId?: string; target?: { name: string } };
+type DeviceCall = {
+  action?: { kind: string; direction?: string; referenceRoute?: string };
+  route?: string;
+  pose?: { x: number; y: number };
+  payload?: string;
+  type: string;
+  at: number;
+  offset?: number;
+  behaviorId?: string;
+  target?: { name: string };
+};
 type Socket = { route: WebSocketRoute; commands: { op: string; topic: string }[]; pose: boolean };
 type Scenario = "hold" | "delayed-stop" | "lost-stop" | "partial-refresh" | "unverified" | "overlap";
 

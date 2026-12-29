@@ -1,19 +1,51 @@
+import { createServer } from 'node:net';
+import { deviceLockPort } from '../../navigation/liveView.js';
+import { actionFailure, diagnose, safeReason, type Failure } from './diagnostics.js';
+import { approach, chargerRadiusMeters, checkStaging, near } from './approach.js';
+import {
+  SiteObjects,
+  chargerInfo,
+  carrierAction,
+  type SiteObject,
+  type CarrierAction,
+  type CarrierWrite,
+} from './siteObjects.js';
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '../../logger/index.js';
 import { digest, NavigationError, readPoints, safeTarget, sameMap, type Snapshot } from './points.js';
-import type { Binding, DeviceEvent, LiveView, NavigationAdapter, Point, Pose } from './types.js';
+import type { Action, Binding, DeviceEvent, LiveView, NavigationAdapter, Point, ReceivedPose } from './types.js';
 import type { PendingStore, Scope } from './pending.js';
 
 const log = createLogger('NavigationController');
 type Mode = 'single' | 'loop' | 'random';
-type State = 'Idle' | 'Starting' | 'Running' | 'Stopping' | 'Unconfirmed' | 'Stopped' | 'Completed' | 'Failed';
-type Plan = { id: string; points: Point[]; mode: Mode; rounds: number; round: number; cursor: number };
-type Lease = Scope & { page: string; visual?: string; token: string; epoch: number; expires: number };
+type State =
+  | 'Idle'
+  | 'Retrying'
+  | 'ApplyingCarrier'
+  | 'Starting'
+  | 'Running'
+  | 'Stopping'
+  | 'Unconfirmed'
+  | 'Stopped'
+  | 'Completed'
+  | 'Failed';
+type Plan = {
+  chargers: Point[];
+  retryCount: number;
+  links: Map<string, SiteObject>;
+  id: string;
+  points: Point[];
+  mode: Mode;
+  rounds: number;
+  round: number;
+  cursor: number;
+};
 export type Approval = { view: LiveView; snapshot: Snapshot };
 export type Body = Record<string, unknown>;
-export type Clock = { now(): number; schedule(ms: number, fn: () => void): () => void };
+export type Clock = { now(): number; monotonic(): number; schedule(ms: number, fn: () => void): () => void };
 const clock: Clock = {
   now: () => Date.now(),
+  monotonic: () => performance.now(),
   schedule(ms, fn) {
     const timer = setTimeout(fn, ms);
     timer.unref();
@@ -31,12 +63,27 @@ function identifier(value: unknown): string {
 function scopeKey(scope: Scope, page: string) {
   return JSON.stringify([scope.solutionId, scope.robotId, page]);
 }
+function phaseName(action?: Action) {
+  if (!action) return 'Navigate';
+  switch (action.kind) {
+    case 'lift':
+      return action.direction === 'TOP' ? 'Lift' : 'Unlift';
+    case 'dock_to_cage':
+      return 'Dock';
+    case 'undock_from_cage':
+      return 'Undock';
+    case 'dock_to_charger':
+      return 'Dock to charge';
+    case 'undock_from_charging_station':
+      return 'Undock from charge';
+  }
+}
 function planMatches(snapshot: Snapshot, ...plans: (Plan | undefined)[]) {
   const byId = new Map(snapshot.points.map((point) => [point.id, point]));
   return plans.every(
     (plan) =>
       !plan ||
-      plan.points.every((point) => {
+      [...plan.points, ...plan.chargers].every((point) => {
         const current = byId.get(point.id);
         return current?.x === point.x && current.y === point.y;
       }),
@@ -64,7 +111,9 @@ function freezePlan(body: Body, snapshot: Snapshot, random: () => number): Plan 
       [points[i], points[j]] = [points[j], points[i]];
     }
   }
-  return { id: randomUUID(), points, mode, rounds, round: 1, cursor: 0 };
+  const retryCount = body.retryCount === undefined ? 3 : body.retryCount;
+  requireInput(typeof retryCount === 'number' && Number.isInteger(retryCount) && retryCount >= 0 && retryCount <= 10);
+  return { retryCount, chargers: [], links: new Map(), id: randomUUID(), points, mode, rounds, round: 1, cursor: 0 };
 }
 
 // Commands mutate synchronously. Every asynchronous completion is fenced by the
@@ -73,10 +122,19 @@ export class NavigationController {
   private state: State = 'Idle';
   private plan?: Plan;
   private candidate?: Plan;
-  private lease?: Lease;
-  private epoch = 0;
+  private taskOwner?: Scope;
+  private submission?: string;
   private segment?: string;
   private behavior?: string;
+  private action?: Action;
+  private dock?: Action;
+  private departure?: Point;
+  private unloading?: string;
+  private phase = 'Navigate';
+  private get retries() {
+    if (this.phase === 'Set carrier' || this.phase === 'Clear carrier' || this.action?.kind === 'lift') return 0;
+    return this.action ? 3 : (this.plan?.retryCount ?? 3);
+  }
   private settled = false;
   private distance: number | null = null;
   private reason: string | null = null;
@@ -87,9 +145,17 @@ export class NavigationController {
   private stopped = false;
   private onStopped?: () => void;
   private attempt = 0;
+  private attemptNumber = 1;
+  private failures: Failure[] = [];
+  private retryAt?: number;
+  private retryTimer?: () => void;
+  private write?: CarrierWrite;
+  private writing = false;
+  private manualRequests = new Map<string, { signature: string; response: Promise<CarrierWrite> }>();
+  private writingItem?: string;
   private stopTimer?: () => void;
   private stopDeadline?: number;
-  private leaseTimer?: () => void;
+  private guardTimer?: () => void;
   private readonly revoked = new Set<string>();
   private readonly requests = new Map<string, { signature: string; response: object }>();
   private readonly unsubscribe: () => void;
@@ -106,14 +172,28 @@ export class NavigationController {
     private readonly random = Math.random,
     private readonly time = clock,
     priorRevision = 0,
+    private readonly catalog = new SiteObjects(),
   ) {
+    const last = catalog.lastWrite(key);
+    this.write = last?.state === 'sending' ? { ...last, state: 'unknown' } : last;
     this.revision = Math.max(this.revision, priorRevision + 1);
     this.unsubscribe = device.subscribe((event) => this.event(event));
     const pending = store.records.get(key);
     if (pending) {
       this.recovered = { solutionId: pending.solutionId, robotId: pending.robotId };
-      this.plan = { id: pending.taskId, mode: 'single', points: [pending.target], round: 1, rounds: 1, cursor: 0 };
+      this.plan = {
+        retryCount: 0,
+        chargers: [],
+        links: new Map(),
+        id: pending.taskId,
+        mode: 'single',
+        points: [pending.target],
+        round: 1,
+        rounds: 1,
+        cursor: 0,
+      };
       this.behavior = pending.behaviorId;
+      this.phase = pending.phase ?? 'Navigate';
       this.state = 'Unconfirmed';
       this.reason = this.error = 'RECOVERY_REQUIRED';
       void this.check(pending.behaviorId, this.attempt);
@@ -121,7 +201,7 @@ export class NavigationController {
   }
 
   private get active() {
-    return this.state === 'Running' || this.state === 'Starting';
+    return ['Running', 'Starting', 'Retrying', 'ApplyingCarrier'].includes(this.state);
   }
   private get allowed() {
     return this.motion && !this.stopped && !!this.binding && this.device.allowed();
@@ -130,7 +210,7 @@ export class NavigationController {
     return this.plan?.points[this.plan.cursor] ?? null;
   }
   get owner(): Scope | undefined {
-    return this.lease ?? this.recovered;
+    return this.taskOwner ?? this.recovered;
   }
 
   status(scope: Scope) {
@@ -146,6 +226,15 @@ export class NavigationController {
       pendingTaskId: this.candidate?.id ?? null,
       mode: plan?.mode ?? null,
       target: this.target,
+      phase: this.phase,
+      retryCount: this.retries,
+      attemptNumber: this.attemptNumber,
+      failures: [...this.failures],
+      retryAt: this.retryAt ?? null,
+      arrivalObject: this.target && plan?.links.get(this.target.id)?.name,
+      carrierWrite: this.write,
+      carrierBusy: this.writing,
+      usedObjectIds: [...this.usedObjectIds()],
       pendingTarget: this.candidate?.points[0] ?? null,
       index: plan ? plan.cursor + 1 : 0,
       count: plan?.points.length ?? 0,
@@ -168,11 +257,12 @@ export class NavigationController {
         { state, previous: this.state, taskId: this.plan?.id, segmentId: this.segment, reason },
         'Navigation transition',
       );
+    const changed = state !== this.state;
     this.state = state;
     this.reason = reason;
     this.error = error;
-    if (!this.active && !this.candidate) this.leaseTimer?.();
-    if (state === 'Failed' || state === 'Stopped' || state === 'Completed') this.device.end?.();
+    if (state !== 'Running') this.guardTimer?.();
+    if (changed && (state === 'Failed' || state === 'Stopped' || state === 'Completed')) this.device.end?.();
     this.revision++;
     this.publish();
     if (state !== 'Stopping' && !this.active) this.onStopped?.();
@@ -228,52 +318,43 @@ export class NavigationController {
     }
   }
 
-  private prove(scope: Scope, body: Body) {
-    const l = this.lease;
-    if (
-      !l ||
-      scope.solutionId !== l.solutionId ||
-      scope.robotId !== l.robotId ||
-      l.page !== body.pageInstanceId ||
-      body.controlEpoch !== l.epoch ||
-      body.leaseToken !== l.token
-    )
-      throw new NavigationError(403, 'NOT_OWNER');
-    return l;
+  get currentSnapshot() {
+    return this.stale ? undefined : this.snapshot;
   }
-  private renew(lease: Lease) {
-    this.leaseTimer?.();
-    lease.expires = this.time.now() + 8000;
-    this.leaseTimer = this.time.schedule(8000, () => this.expire());
-  }
-  private expire() {
-    if ((this.active || this.candidate) && this.lease && this.lease.expires <= this.time.now()) {
-      this.revoked.add(scopeKey(this.lease, this.lease.page));
-      this.halt('LEASE_EXPIRED');
+  private usedObjectIds() {
+    const ids = new Set<string>();
+    if (this.writing && this.writingItem) ids.add(this.writingItem);
+    const current = this.active || this.state === 'Stopping' || this.state === 'Unconfirmed' ? this.plan : undefined;
+    for (const plan of [current, this.candidate]) {
+      if (plan) for (const item of plan.links.values()) ids.add(item.id);
     }
+    return ids;
   }
-  heartbeat(scope: Scope, body: Body) {
-    this.expire();
-    const lease = this.prove(scope, body);
-    if (!this.active && !this.candidate) throw new NavigationError(409, 'LEASE_EXPIRED');
-    if (!this.allowed && !(this.device.begin && this.state === 'Starting' && !this.behavior)) {
-      this.halt('MOTION_DISABLED');
-      throw new NavigationError(403, 'MOTION_DISABLED');
-    }
-    if (!this.validPlan()) throw new NavigationError(409, 'POINTS_STALE');
-    this.renew(lease);
-    return this.status(scope);
+  uses(id: string) {
+    return this.usedObjectIds().has(id);
   }
+
+  ownsScope(scope: Scope) {
+    return this.owner?.solutionId === scope.solutionId && this.owner.robotId === scope.robotId;
+  }
+
+  private monitor(segment: string) {
+    this.guardTimer = this.time.schedule(2000, () => {
+      if (this.stopped || this.segment !== segment || this.state !== 'Running') return;
+      if (!this.allowed) return this.halt('MOTION_DISABLED');
+      if (this.validPlan()) this.monitor(segment);
+    });
+  }
+
+  // Only explicit cancellation of an in-flight submission fences its late arrival.
   revoke(scope: Scope, page: unknown) {
     const key = scopeKey(scope, identifier(page));
     this.revoked.add(key);
-    const l = this.lease;
-    if (l && (key === scopeKey(l, l.page) || (l.visual && key === scopeKey(l, l.visual)))) this.halt('PAGE_CLOSED');
+    if (key === this.submission) this.halt('STOP_REQUESTED');
     return this.status(scope);
   }
 
   command(scope: Scope, action: 'tasks' | 'stop', body: Body, approval?: Approval) {
-    this.expire();
     const page = identifier(body.pageInstanceId);
     const request = JSON.stringify([scopeKey(scope, page), identifier(body.requestId)]);
     const signature = digest([action, Object.entries(body).sort(([a], [b]) => a.localeCompare(b))]);
@@ -284,7 +365,7 @@ export class NavigationController {
     }
     let response: object;
     if (action === 'stop') {
-      this.prove(scope, body);
+      if (!this.ownsScope(scope)) throw new NavigationError(403, 'NOT_OWNER');
       if (!body.taskId || (body.taskId !== this.plan?.id && body.taskId !== this.candidate?.id))
         throw new NavigationError(409, 'TASK_CONFLICT');
       if (this.state === 'Unconfirmed') this.verify(body.taskId);
@@ -297,20 +378,23 @@ export class NavigationController {
           : identifier(body.visualizationPageInstanceId).toLowerCase();
       if (this.device.begin ? !approval || !this.motion || this.stopped || !visual : !this.allowed)
         throw new NavigationError(403, 'MOTION_DISABLED');
-      if (this.revoked.has(scopeKey(scope, page)) || (visual && this.revoked.has(scopeKey(scope, visual))))
-        throw new NavigationError(409, 'PAGE_CLOSED');
+      if (this.revoked.has(scopeKey(scope, page))) throw new NavigationError(409, 'PAGE_CLOSED');
+      if (this.writing || this.state === 'ApplyingCarrier' || this.write?.state === 'unknown')
+        throw new NavigationError(409, 'CARRIER_WRITE_UNRESOLVED');
       if (this.state === 'Stopping' || this.state === 'Unconfirmed') throw new NavigationError(409, 'BUSY');
       if (body.expectedTaskId !== (this.active ? this.plan?.id : null)) throw new NavigationError(409, 'TASK_CONFLICT');
       if (this.active) {
-        const owner = this.prove(scope, body);
-        if (approval && (visual !== owner.visual || !sameMap(approval.snapshot.binding, this.binding)))
+        if (!this.ownsScope(scope)) throw new NavigationError(403, 'NOT_OWNER');
+        if (approval && !sameMap(approval.snapshot.binding, this.binding))
           throw new NavigationError(409, 'MAP_CHANGED');
       }
       const snapshot = approval?.snapshot ?? this.snapshot;
       if ((!approval && this.stale) || !snapshot || body.pointsVersion !== snapshot.pointsVersion)
         throw new NavigationError(409, 'POINTS_STALE');
       const plan = freezePlan(body, snapshot, this.random);
-      if (this.device.matchesPlan?.(plan.points) === false) {
+      plan.links = this.catalog.freeze(scope, snapshot, plan.points, body.bindingsVersion);
+      plan.chargers = snapshot.points.filter((p) => plan.links.get(p.id)?.kind === 'charger');
+      if (this.device.matchesPlan?.([...plan.points, ...plan.chargers]) === false) {
         this.stale = true;
         throw new NavigationError(409, 'POINTS_STALE');
       }
@@ -320,35 +404,46 @@ export class NavigationController {
         this.snapshot = snapshot;
         this.stale = false;
       }
-      if (!this.active) this.lease = { ...scope, page, visual, token: randomUUID(), epoch: ++this.epoch, expires: 0 };
-      const lease = this.lease!;
-      this.renew(lease);
+      this.taskOwner = { ...scope };
+      this.submission = scopeKey(scope, page);
       if (this.active) this.halt('REPLACED', plan);
       else this.start(plan);
-      response = { ...this.status(scope), acceptedTaskId: plan.id, controlEpoch: lease.epoch, leaseToken: lease.token };
+      response = { ...this.status(scope), acceptedTaskId: plan.id };
     }
     this.requests.set(request, { signature, response });
     return response;
   }
 
-  private start(plan: Plan) {
+  private start(plan: Plan, retry = false, action?: Action, staging?: [number, number]) {
+    if (!retry) {
+      this.failures = [];
+      this.attemptNumber = 1;
+      this.action = action;
+      this.phase = phaseName(action);
+      if (!action) {
+        this.dock = undefined;
+        this.unloading = undefined;
+        this.departure = undefined;
+      }
+    }
+    this.retryAt = undefined;
     this.plan = plan;
     this.distance = null;
     this.segment = randomUUID();
     this.update('Starting');
-    void this.prepare(this.segment, plan.points[plan.cursor]);
+    void this.prepare(this.segment, plan.points[plan.cursor], staging);
   }
-  private checkPose(pose: Pose) {
-    const age = this.time.now() - pose.timestamp;
-    if (![pose.x, pose.y, pose.timestamp].every(Number.isFinite) || age < 0 || age > 2000)
+  private freshPose(pose: ReceivedPose) {
+    const age = this.time.monotonic() - pose.receivedAt;
+    return Number.isFinite(pose.receivedAt) && age >= 0 && age <= 2000;
+  }
+  private checkPose(pose: ReceivedPose) {
+    if (
+      ![pose.x, pose.y, pose.timestamp, pose.yaw ?? 0].every(Number.isFinite) ||
+      pose.timestamp <= 0 ||
+      !this.freshPose(pose)
+    )
       throw new NavigationError(503, 'POSE_INVALID');
-  }
-  ownsView(scope: Scope, visual: string) {
-    return (
-      this.lease?.solutionId === scope.solutionId &&
-      this.lease.robotId === scope.robotId &&
-      this.lease.visual === visual.toLowerCase()
-    );
   }
   inspectPoints(snapshot: Snapshot) {
     if (!this.active && !this.candidate) return;
@@ -357,15 +452,16 @@ export class NavigationController {
   }
   private validPlan() {
     if (
-      this.device.matchesPlan?.(this.plan!.points) !== false &&
-      (!this.candidate || this.device.matchesPlan?.(this.candidate.points) !== false)
+      this.device.matchesPlan?.([...this.plan!.points, ...this.plan!.chargers]) !== false &&
+      (!this.candidate || this.device.matchesPlan?.([...this.candidate.points, ...this.candidate.chargers]) !== false)
     )
       return true;
     this.stale = true;
     this.halt('POINTS_CHANGED');
     return false;
   }
-  private async prepare(segment: string, target: Point) {
+  private async prepare(segment: string, target: Point, staging?: [number, number]) {
+    let stage = 'precheck';
     try {
       const map = await this.device.map();
       if (this.segment !== segment || !this.validPlan()) return;
@@ -373,14 +469,52 @@ export class NavigationController {
       if (!this.allowed) throw new NavigationError(403, 'MOTION_DISABLED');
       if ((await this.device.active()) !== null) throw new NavigationError(409, 'EXTERNAL_BEHAVIOR');
       if (this.segment !== segment) return;
+      stage = 'pose';
       const pose = await this.device.pose();
-      this.expire();
       if (this.segment !== segment) return;
       if (!this.allowed) throw new NavigationError(403, 'MOTION_DISABLED');
       this.checkPose(pose);
-      const route = await this.device.plan(map!.vectorId, pose, target);
-      if (this.segment !== segment) return;
-      if (!route?.trim()) throw new NavigationError(503, 'EMPTY_ROUTE');
+      if (staging) checkStaging(pose, staging);
+      const plan = this.plan!;
+      let route = '';
+      if (this.action?.kind === 'undock_from_charging_station') {
+        const nearby = plan.chargers.filter((p) => near(pose, p));
+        if (nearby.length !== 1 || nearby[0].id !== this.departure?.id)
+          return this.fail('departure', 'CHARGER_POSITION_CHANGED');
+      }
+      if (!this.action) {
+        const docks = plan.chargers.filter((point) => near(pose, point));
+        if (docks.length > 1) throw new NavigationError(409, 'MULTIPLE_CHARGERS_NEARBY');
+        if (docks.length) {
+          this.departure = docks[0];
+          return this.start(plan, false, {
+            kind: 'undock_from_charging_station',
+            info: chargerInfo(plan.links.get(docks[0].id)!),
+          });
+        }
+        stage = 'planning';
+        route = await this.device.plan(map!.vectorId, pose, target);
+        if (this.segment !== segment) return;
+        if (!route?.trim()) throw new NavigationError(503, 'EMPTY_ROUTE');
+        const item = plan.links.get(target.id);
+        if (item?.kind === 'charger' || (item?.kind === 'carrier' && item.perceptionWkt.trim())) {
+          const trimmed = approach(route, pose, target);
+          this.dock = {
+            kind: item.kind === 'charger' ? 'dock_to_charger' : 'dock_to_cage',
+            info: item.kind === 'charger' ? chargerInfo(item) : carrierAction(item).payload,
+            referenceRoute: trimmed.dockRoute,
+            x: target.x,
+            y: target.y,
+            yaw: trimmed.yaw,
+          };
+          if (!trimmed.route) {
+            this.checkPose(pose);
+            return this.start(plan, false, this.dock, trimmed.staging);
+          }
+          route = trimmed.route;
+        }
+      }
+      stage = 'precheck';
       // Adapters without a synchronous point index must re-read the full
       // binding and plan before each leg, including a promoted replacement.
       if (!this.device.matchesPlan) {
@@ -393,29 +527,36 @@ export class NavigationController {
         }
       }
       const [latest, active] = await Promise.all([this.device.map(), this.device.active()]);
-      this.expire();
       if (this.segment !== segment || !this.validPlan()) return;
       if (!sameMap(map, latest)) return this.changeMap(null);
       if (!this.allowed) throw new NavigationError(403, 'MOTION_DISABLED');
       if (active !== null) throw new NavigationError(409, 'EXTERNAL_BEHAVIOR');
       this.checkPose(pose);
       const behaviorId = randomUUID();
-      const { robotId, solutionId } = this.lease!;
-      this.store.save({ robotId, solutionId, behaviorId, taskId: this.plan!.id, target, deviceKey: this.key });
-      // A slow durable write must not extend a lease or make an old pose fresh.
-      if (this.lease!.expires <= this.time.now() || !this.allowed || this.time.now() - pose.timestamp > 2000) {
+      const { robotId, solutionId } = this.taskOwner!;
+      this.store.save({
+        robotId,
+        solutionId,
+        behaviorId,
+        taskId: plan.id,
+        target,
+        deviceKey: this.key,
+        phase: this.phase,
+      });
+      // A slow durable write must not make an old pose fresh.
+      if (!this.allowed || !this.freshPose(pose)) {
         this.store.clear(this.key);
         return this.halt('PRECONDITION_EXPIRED');
       }
       this.behavior = behaviorId;
       this.settled = false;
       try {
-        await this.device.send(behaviorId, route, target);
+        await this.device.send(behaviorId, route, target, this.action);
       } catch (error) {
         if (this.stopped || this.behavior !== behaviorId) return;
         if (error instanceof NavigationError && error.code === 'VRS_NOT_READY') {
           this.candidate = undefined;
-          if (this.clearBehavior()) this.update('Failed', error.code, error.code);
+          if (this.clearBehavior()) this.fail('dispatch', error.code);
           return;
         }
         if (this.active) this.halt('SEND_UNKNOWN');
@@ -425,19 +566,21 @@ export class NavigationController {
       if (this.stopped || this.behavior !== behaviorId) return;
       this.settled = true;
       // While stopping, only the cancellation path may initiate verification.
-      if (this.segment === segment && this.state === 'Starting') this.update('Running');
+      if (this.segment === segment && (this.state === 'Starting' || this.state === 'Running')) {
+        this.update('Running');
+        this.monitor(segment);
+      }
     } catch (error) {
       if (this.segment !== segment) return;
       if (this.behavior) return this.halt('SEND_UNKNOWN');
       this.segment = undefined;
       const code = error instanceof NavigationError ? error.code : 'DEVICE_UNAVAILABLE';
-      this.update('Failed', code, code);
+      this.fail(stage, code);
     }
   }
 
   private event(event: DeviceEvent) {
     if (!this.behavior || event.behaviorId !== this.behavior || this.stopped) return;
-    this.expire();
     if ((this.active || this.candidate) && !this.allowed) this.halt('MOTION_DISABLED');
     if (event.type === 'disconnect') {
       this.halt('DISCONNECTED');
@@ -457,22 +600,253 @@ export class NavigationController {
       if (!this.active) return this.confirm();
       if (!this.clearBehavior()) return;
       const plan = this.plan!;
-      if (event.errorCode !== 0) return this.update('Failed', 'NAVIGATION_FAILED', String(event.errorCode));
-      if (plan.cursor + 1 < plan.points.length) plan.cursor++;
-      else if (!plan.rounds || plan.round < plan.rounds) {
-        plan.round++;
-        plan.cursor = 0;
-      } else return this.update('Completed');
+      if (event.errorCode === 9004) return this.update('Stopped', 'NAVIGATION_CANCELED');
+      if (!(event.success ?? event.errorCode === 0))
+        return this.fail(
+          this.action ? this.phase : 'navigation',
+          String(event.errorCode),
+          event.message,
+          !!this.action && this.action.kind !== 'lift',
+        );
+      if (!this.validPlan()) return;
+      try {
+        const action = this.action;
+        const object = plan.links.get(this.target!.id);
+        if (action?.kind === 'undock_from_charging_station') return void this.verifyDeparture(plan);
+        if (action?.kind === 'dock_to_charger' || action?.kind === 'undock_from_cage') return this.advance(plan);
+        if (action?.kind === 'dock_to_cage') return this.start(plan, false, { kind: 'lift', direction: 'TOP' });
+        if (!action && this.dock) return this.start(plan, false, this.dock);
+        if (object?.kind !== 'carrier') return this.advance(plan);
+        if (!action && object.id === 'builtin:empty') {
+          this.unloading = this.catalog.loaded(this.key);
+          if (this.unloading) return this.start(plan, false, { kind: 'lift', direction: 'BOTTOM' });
+        }
+        void this.arrive(plan, carrierAction(object));
+      } catch (error) {
+        this.fail('arrival', error instanceof NavigationError ? error.code : 'CARRIER_STATE_UNAVAILABLE');
+      }
+    }
+  }
+
+  private async verifyDeparture(plan: Plan) {
+    const segment = (this.segment = randomUUID());
+    const finished = this.time.monotonic();
+    this.phase = 'Verify departure';
+    this.update('Starting');
+    try {
+      // Open a new subscription only after the departure result.
+      const pose = await this.device.pose();
+      if (this.segment !== segment) return;
+      this.checkPose(pose);
+      if (pose.receivedAt < finished) throw new NavigationError(503, 'POSE_INVALID');
+      if (!this.allowed) return this.halt('MOTION_DISABLED');
+      if (near(pose, this.departure!)) {
+        this.phase = 'Undock from charge';
+        return this.fail(
+          this.phase,
+          'STILL_AT_CHARGER',
+          `Robot remains within ${chargerRadiusMeters.toFixed(1)} m of the charger`,
+          true,
+        );
+      }
+      if (plan.chargers.some((p) => near(pose, p))) return this.fail('departure', 'MULTIPLE_CHARGERS_NEARBY');
       this.start(plan);
+    } catch {
+      if (this.segment === segment) this.fail('departure', 'CHARGER_DEPARTURE_UNVERIFIED');
+    }
+  }
+
+  private fail(stage: string, code: string, detail?: string, actionRetry = false) {
+    const plan = this.plan!,
+      target = this.target!;
+    const diagnosis = diagnose(code, detail);
+    const message =
+      this.action && stage === this.phase && !safeReason(detail) ? actionFailure(this.action, code) : diagnosis.message;
+    const retryable =
+      actionRetry || (!this.action && diagnosis.retryable && ['planning', 'navigation'].includes(stage));
+    const source =
+      code === 'STILL_AT_CHARGER'
+        ? 'Studio'
+        : stage === 'planning'
+          ? 'Marie'
+          : stage === this.phase || ['arrival', 'navigation', 'dispatch'].includes(stage)
+            ? 'VRS'
+            : 'Studio';
+    this.failures.push({
+      stage,
+      code,
+      source,
+      message,
+      retryable,
+      at: this.time.now(),
+      pointId: target.id,
+      pointName: target.name,
+      round: plan.round,
+      cursor: plan.cursor,
+      attemptNumber: this.attemptNumber,
+    });
+    this.distance = null;
+    if (!retryable || this.attemptNumber > this.retries || !this.allowed)
+      return this.update('Failed', stage === 'navigation' ? 'NAVIGATION_FAILED' : code, code);
+    const delay = Math.min(4000, 1000 * 2 ** (this.attemptNumber - 1));
+    this.retryAt = this.time.now() + delay;
+    const segment = (this.segment = randomUUID());
+    this.retryTimer = this.time.schedule(delay, () => {
+      if (
+        this.stopped ||
+        this.segment !== segment ||
+        this.state !== 'Retrying' ||
+        this.plan !== plan ||
+        !this.validPlan()
+      )
+        return;
+      if (!this.allowed) return this.halt('MOTION_DISABLED');
+      this.attemptNumber++;
+      this.start(plan, true);
+    });
+    this.update('Retrying', message === code ? code : 'RETRY_PENDING', code);
+  }
+  private advance(plan: Plan) {
+    if (plan.cursor + 1 < plan.points.length) plan.cursor++;
+    else if (!plan.rounds || plan.round < plan.rounds) {
+      plan.round++;
+      plan.cursor = 0;
+    } else return this.update('Completed');
+    this.start(plan);
+  }
+
+  private async writeCarrier(action: CarrierAction, operationId: string) {
+    if (!this.device.setCarrier) throw new NavigationError(503, 'CARRIER_UNAVAILABLE');
+    const { objectId, name, type, payload } = action;
+    const write: CarrierWrite = { operationId, objectId, name, type, state: 'sending', at: this.time.now() };
+    this.catalog.record(this.key, write);
+    this.write = write;
+    this.update(this.state, this.reason, this.error);
+    let result: CarrierWrite;
+    try {
+      const response = await this.device.setCarrier(payload);
+      result = { ...write, state: response.successful ? 'accepted' : 'rejected', reason: safeReason(response.reason) };
+    } catch {
+      result = {
+        ...write,
+        state: 'unknown',
+        reason: 'VRS write unconfirmed. Verify the robot before setting or clearing again.',
+      };
+    }
+    try {
+      this.catalog.record(this.key, result, payload);
+    } catch {
+      result = { ...write, state: 'unknown', reason: 'Cannot persist the carrier result.' };
+    }
+    this.write = result;
+    return result;
+  }
+
+  private async arrive(plan: Plan, action: CarrierAction) {
+    this.distance = null;
+    this.phase = action.type === 'empty' ? 'Clear carrier' : 'Set carrier';
+    this.action = undefined;
+    this.attemptNumber = 1;
+    this.failures = [];
+    this.update('ApplyingCarrier');
+    const segment = (this.segment = randomUUID());
+    try {
+      if (!this.device.matchesPlan) {
+        const snapshot = await readPoints(this.device, this.key);
+        if (this.segment !== segment) return;
+        if (!sameMap(snapshot.binding, this.binding) || !planMatches(snapshot, plan))
+          return this.halt('POINTS_CHANGED');
+      }
+      const busy = await this.device.active();
+      if (this.segment !== segment || !this.validPlan()) return;
+      if (!this.allowed || busy !== null) return this.fail('arrival', 'CARRIER_PRECHECK_FAILED');
+      this.writing = true;
+      this.writingItem = action.objectId;
+      const write = await this.writeCarrier(action, plan.id + ':' + plan.round + ':' + plan.cursor);
+      this.writing = false;
+      if (this.stopped) return;
+      if (this.segment !== segment) return this.confirm();
+      if (write.state !== 'accepted')
+        return this.fail(
+          'arrival',
+          write.state === 'unknown' ? 'CARRIER_UNCONFIRMED' : 'CARRIER_REJECTED',
+          write.reason,
+        );
+      if (!this.allowed) return this.halt('MOTION_DISABLED');
+      if (this.unloading) return this.start(plan, false, { kind: 'undock_from_cage', info: this.unloading });
+      this.advance(plan);
+    } catch {
+      if (this.segment === segment) {
+        this.writing = false;
+        this.fail('arrival', 'CARRIER_WRITE_FAILED');
+      }
+    } finally {
+      if (this.writingItem === action.objectId) this.writingItem = undefined;
+    }
+  }
+
+  manualCarrier(scope: Scope, body: Body, identity: string | undefined, valid: () => boolean) {
+    const request = JSON.stringify([scope, identifier(body.requestId)]);
+    const signature = digest(body);
+    const previous = this.manualRequests.get(request);
+    if (previous) {
+      if (signature !== previous.signature) throw new NavigationError(409, 'REQUEST_CONFLICT');
+      return previous.response;
+    }
+    if (
+      this.stopped ||
+      this.writing ||
+      this.active ||
+      this.state === 'Stopping' ||
+      this.state === 'Unconfirmed' ||
+      !this.motion ||
+      (!identity && !this.allowed)
+    )
+      throw new NavigationError(409, 'DEVICE_BUSY');
+    if (this.write?.state === 'unknown' && body.resolveOperationId !== this.write.operationId)
+      throw new NavigationError(409, 'VERIFY_CARRIER_ON_SITE');
+    const action = this.catalog.manual(body);
+    const response = this.manualWrite(action, request, identity, valid);
+    this.manualRequests.set(request, { signature, response });
+    return response;
+  }
+  private async manualWrite(
+    action: CarrierAction,
+    request: string,
+    identity: string | undefined,
+    valid: () => boolean,
+  ) {
+    this.writing = true;
+    this.writingItem = action.objectId;
+    this.update(this.state, this.reason, this.error);
+    const lock = identity ? createServer((socket) => socket.destroy()) : undefined;
+    try {
+      if (lock && identity)
+        await new Promise<void>((resolve, reject) => {
+          lock.once('error', () => reject(new NavigationError(409, 'DEVICE_BUSY')));
+          lock.listen({ host: '127.0.0.1', port: deviceLockPort(identity), exclusive: true }, resolve);
+        });
+      if ((await this.device.active()) !== null || this.stopped || !valid())
+        throw new NavigationError(409, 'DEVICE_BUSY');
+      return await this.writeCarrier(action, digest(request));
+    } finally {
+      lock?.close();
+      this.device.end?.();
+      this.writing = false;
+      this.writingItem = undefined;
+      this.update(this.state, this.reason, this.error);
     }
   }
 
   halt(reason: string, replacement?: Plan) {
     if (!this.active && this.state !== 'Stopping') return;
+    this.retryTimer?.();
+    this.retryAt = undefined;
     this.candidate = replacement;
     this.segment = undefined;
     const alreadyStopping = this.state === 'Stopping';
     this.update('Stopping', reason);
+    if (this.writing) return;
     if (!this.behavior) return this.confirm();
     if (!alreadyStopping) this.cancel(this.behavior);
   }
@@ -533,7 +907,7 @@ export class NavigationController {
     if (!this.clearBehavior()) return;
     const next = this.candidate;
     this.candidate = undefined;
-    if (next && this.allowed && this.lease && this.lease.expires > this.time.now()) {
+    if (next && this.allowed) {
       this.start(next);
     } else this.update('Stopped', this.reason);
   }
@@ -548,12 +922,13 @@ export class NavigationController {
     this.dispose();
   }
   dispose() {
+    this.retryTimer?.();
     this.stopped = true;
     this.refresh++;
     this.attempt++;
     this.segment = undefined;
     this.stopTimer?.();
-    this.leaseTimer?.();
+    this.guardTimer?.();
     this.unsubscribe();
     this.device.close();
     this.onStopped?.();

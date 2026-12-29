@@ -2,7 +2,7 @@
 
 [原页面](../01_direct_connected.png) · [需求](../../../../../requirements/robot_navigation_requirements.md) · [设计](../../../../../design/robot_navigation_design.md) · [测试](../../../../../test/robot_navigation_test.md)
 
-以下为基于 `33a5cda` 的英文界面设计，非上线截图。沿用 Studio 原页面绘图模板。机器人、底图、激光、路径、Marker 和视口在图间保持一致，便于比较开关效果。原有路径表示可视化订阅数据，不是任务成功或运动权限的证明。
+同级面板见[载具与设施](../carriers-and-facilities/index.md)。沿用 Studio 原页面绘图模板。底图、Marker 和视口保持一致。图 11、12 的机器人位姿随到点状态变化。原有路径表示可视化订阅数据，不是任务成功或运动权限的证明。
 
 ## 视觉原则：共同坐标
 
@@ -16,7 +16,7 @@
 
 ## 01 · 默认关闭
 
-Inspector 中仅增加一行开关，保留 Robot State、Path Properties 及其他原面板。连接成功不等于开启运动。
+Robot State 之后依次为 Navigation control 开关、Carriers & facilities 折叠栏、Path Properties 等。箭头独立于导航开关。连接成功不等于开启运动。
 
 ![默认关闭，无导航点位](01_off.png)
 
@@ -46,15 +46,67 @@ Dock A、Pick B、Rack D 按列表顺序执行两轮。当前为第 1 轮第 2 �
 
 ## 06 · 随机遍历
 
-显示已选数量和每点访问一次的说明，不显示轮数。少于两个有效勾选时禁建并解释原因。
+显示已选数量和每点成功访问一次的说明，不显示轮数。少于两个有效勾选时禁建并解释原因。
 
 ![随机模式只使用勾选集合，不使用高亮行](06_random.png)
 
-## 07 · 真机启动前确认
+## 07 · 真机启动与重试次数
 
-真机定位图唯一匹配后显示 Live robot。确认项在模式和选点信息下方，默认未勾选。核实机器人、地图、目标、独占控制、作业区和急停后，勾选 Live motion，再手动点击 Start navigation。刷新、修改草稿、提交或退出均清除确认。开关早于首帧时自动重试，定位失效或换图清除旧点。
+保留 Live robot，移除 Live motion 勾选及整段文字。手动 Start navigation 是唯一创单入口。三个模式都显示 Retries，默认 3，即每次访问最多尝试 4 次。Loop 的 Rounds 仍单独配置。点名下方为坐标，右侧为到点对象。列表下方说明当前单点的到点动作。
 
-![真机点位与现场确认](07_live.png)
+![真机草稿含重试次数和到点动作](07_live.png)
+
+## 08 · 绑定或解除点位对象
+
+点击行内选择器不冒泡到选行或勾选。选择 None 解除关联并保持已有载具，Empty 根据上次受理的载具决定卸载步骤。普通载具按感知配置显示设置或对接顶升。充电桩触发对接充电。道闸、电梯和其他对象只保存关联。名称、类型和动作同时可读。键盘上下移动、Enter 选择、Esc 收起并还焦。保存失败恢复原值并解释原因。
+
+![Pick B 的对象选择器、保持现状、清空、载具与设施](08_binding.png)
+
+## 09 · 等待重试
+
+当前 Pick B 仍为第 1 轮第 2 点。Retry 2 of 3 表示首次及第 1 次重试失败，正在等待第 2 次重试。显示最近失败原因。等待期间 Stop 立即终止后续尝试，不改变上面的草稿。
+
+![等待第 2 次重试，显示 VRS 原因和倒计时](09_retry.png)
+
+## 10 · 重试耗尽
+
+主视图保留目标和最后失败原因，面板显示模式、轮次、序号、来源、错误码和实际次数。View all attempts 展开按时间排列的明细。没有详细原因时明确标示，不能只留下 Failed。草稿改动不覆盖本次结果。
+
+![Pick B 第四次尝试失败，设备给出等待全局 CSpace 超时](10_failed.png)
+
+## 11 · 已到点，正在设置载具
+
+匹配成功终态后才显示 Setting carrier 或 Clearing carrier。等待 VRS 受理时锁住替换和手动载具写入，Stop 仍可用。写入拒绝显示已到点及参数错误。未知显示未确认，禁止自动再走一次。
+
+![Pick B 到点成功后正在设置 Bay cart](11_applying.png)
+
+## 12 · 最后一点清空已受理
+
+Rack D 关联 Empty，最后一轮降下、清空和脱离完成。提示核对观测，View carrier status 打开同级栏并定位至写入记录，无额外设备操作。
+
+![到达 Rack D 后已清空并脱离](12_completed.png)
+
+## 13 · 重新打开运行中的任务
+
+默认 Off 仅表示点表收起。主视图显示后台任务、当前阶段、目标、点序及轮次，Stop 在可视化重连前也可用。主动将 On 切至 Off 仍停止任务。
+
+![后台循环任务](13_background.png)
+
+## 14–17 · 载具操作
+
+对接阶段独立显示重试。顶升成功后设置载具。卸载先降下，清空受理后才脱离。只有无感知或无历史记录的卸载才直接清空。
+
+![对接重试](14_dock.png)
+![顶升](15_lift.png)
+![降下](16_unlift.png)
+![脱离](17_undock.png)
+
+## 18–19 · 充电与离桩
+
+导航到末段起点后，载具对接和充电对接均由算法按路由判断是否需要预对位。距同图关联桩 ≤ 1.0 m 时先离桩，复核提示距离须 > 1.0 m。判定不使用充电状态。各阶段都显示停止按钮。
+
+![充电对接](18_charge.png)
+![离桩](19_depart.png)
 
 ## 响应式与异常态
 
@@ -62,9 +114,10 @@ Dock A、Pick B、Rack D 按列表顺序执行两轮。当前为第 1 轮第 2 �
 |---|---|
 |桌面 >1100 px|原右栏 344 px，点表独立滚动 200 px。Inspector 其余内容沿用原滚动条。|
 |761 至 1100 px|StageHeader 打开 Inspector Sheet。关闭 Sheet 后仍可直接点图上名称，任务摘要和停止按钮可见。|
-|≤760 px|从现有 Panels → Inspector 打开；窄屏摘要可换行，停止不能被截断。轻触名称仅选点，再打开 Inspector 手动启动。|
+|≤760 px|从现有 Panels → Inspector 打开；窄屏摘要可换行，停止不能被截断。点行允许增高，对象选择器另起一行，菜单向可用空间展开。轻触名称仅选点，再打开 Inspector 手动启动。|
 |Loading / No valid points / Stale|取点进度、空提示、旧数据禁用分开显示，提供 Refresh，不遮挡 Stop。|
 |地图未核实 / 无控制权|前者不绘点，后者可点击已配准名称并高亮对应行，但启动禁用。|
 |Completed / Stopped / Failed|显示最终进度和原因，失败保留点名；不自动清空勾选或重发。|
+|前端断流|保留 Stop，状态待核实期间禁止提交，重连读取原任务。|
 
-在仓库根目录运行 `uv run --no-project --with pillow python tools/generate_ui_sketches.py --navigation` 仅生成本组。`--robot-visualization` 同时生成原模块和本组图。
+在仓库根目录运行 `uv run --no-project --with pillow python tools/generate_ui_sketches.py --navigation` 生成导航与载具设施两组图。`--robot-visualization` 还生成原模块图。

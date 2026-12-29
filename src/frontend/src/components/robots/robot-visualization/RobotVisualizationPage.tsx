@@ -4,6 +4,7 @@ import { ArrowLeft, Image, Layers, Plug, SettingsAdjust, SidePanelOpen } from "@
 import { ImagePanel } from "./components/ImagePanel";
 import { LayerPanel } from "./components/LayerPanel";
 import { MainView } from "./components/MainView";
+import { SiteObjectPanel } from "./components/SiteObjectPanel";
 import { NavigationControlPanel } from "./components/NavigationControlPanel";
 import { useNavigationControl } from "./hooks/useNavigationControl";
 import { MarkerPanel } from "./components/MarkerPanel";
@@ -118,16 +119,24 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
       preparing={preparing}
       prepareError={prepareError}
       onConnect={onConnect}
-      onDisconnect={() => { navigation.control.off(); onDisconnect(); }}
+      onDisconnect={onDisconnect}
     />
   );
 
   const imageStreams = IMAGE_LAYERS.filter((id) => configs[id]?.visible).length;
+  const imagery = (
+    <ImagePanel
+      configs={configs}
+      onVisible={setVisible}
+      onStopNavigation={navigation.control.canStop ? navigation.control.stop : undefined}
+    />
+  );
   const closeSheet = (): void => setSheet("none");
   const inspector = (
     <>
       <RobotStatePanel robotName={alias} />
       <NavigationControlPanel model={navigation} />
+      <SiteObjectPanel model={navigation} />
       <PathPropertiesPanel configs={configs} />
       <SensorStatusPanel />
       <ShadowPanel filter={shadowFilter} onFilterChange={setShadowFilter} />
@@ -168,7 +177,7 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
           size="sm"
           renderIcon={ArrowLeft}
           data-testid="robot-visualization-back"
-          onClick={() => { navigation.control.off(); onBack(); }}
+          onClick={onBack}
         >
           Back to Robots
         </Button>
@@ -236,9 +245,7 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
               theme={theme === "g100" ? "dark" : "light"}
               shadowFilter={shadowFilter}
             />
-            {!isMobile ? (
-              <ImagePanel configs={configs} onVisible={setVisible} />
-            ) : null}
+            {!isMobile && imagery}
           </main>
 
           {!isCompact ? (
@@ -329,7 +336,7 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
           subtitle="Independent camera and depth streams"
           onClose={closeSheet}
         >
-          <ImagePanel configs={configs} onVisible={setVisible} />
+          {imagery}
         </Sheet>
       ) : null}
     </div>

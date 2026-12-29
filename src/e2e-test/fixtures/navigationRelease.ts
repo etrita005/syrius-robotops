@@ -21,8 +21,7 @@ export async function verifyReleasePanel(
     await expect(panel).toContainText("Live robot");
     await page.getByTestId("navigation-point-M2:A").getByRole("button").click();
     const start = page.getByTestId("navigation-start");
-    await expect(start).toBeDisabled();
-    await page.getByTestId("navigation-confirm-live").check();
+    await expect(page.getByTestId("navigation-confirm-live")).toHaveCount(0);
     await expect(start).toBeEnabled();
     await start.click();
     const status = page.getByTestId("navigation-status");

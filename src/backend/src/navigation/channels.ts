@@ -16,6 +16,7 @@ export interface NavigationConnection {
 export interface Endpoints {
   marie: string;
   vrs: string | null;
+  monitorUrl?: string;
 }
 
 // Owned by the device controller, never by a visualization page or its WS lease.
@@ -37,7 +38,12 @@ export class NavigationChannels {
     this.ssh?.destroy();
   }
 
-  async open({ address, ssh }: NavigationConnection, vrsPort: number | null, mariePort = 10039): Promise<Endpoints> {
+  async open(
+    { address, ssh }: NavigationConnection,
+    vrsPort: number | null,
+    mariePort = 10039,
+    withMonitor = false,
+  ): Promise<Endpoints> {
     this.signal.throwIfAborted();
     if (!isIP(address) && !/^[a-z0-9][a-z0-9.-]*$/i.test(address)) throw new Error('INVALID_DEVICE_HOST');
     for (const port of [mariePort, vrsPort, ssh?.port]) {
@@ -46,6 +52,7 @@ export class NavigationChannels {
       }
     }
     let host = isIP(address) === 6 ? `[${address}]` : address;
+    let monitorUrl: string | undefined;
     if (ssh) {
       const hostVerifier = ssh.verifyHost;
       if (!hostVerifier) throw new Error('SSH_HOST_UNVERIFIED');
@@ -70,13 +77,14 @@ export class NavigationChannels {
         host = local;
         mariePort = await this.forward(client, mariePort);
         if (vrsPort !== null) vrsPort = await this.forward(client, vrsPort);
+        if (withMonitor) monitorUrl = `ws://${local}:${await this.forward(client, 10081)}`;
       } catch (error) {
         this.close();
         throw error;
       }
     }
     this.signal.throwIfAborted();
-    return { marie: `http://${host}:${mariePort}`, vrs: vrsPort === null ? null : `${host}:${vrsPort}` };
+    return { monitorUrl, marie: `http://${host}:${mariePort}`, vrs: vrsPort === null ? null : `${host}:${vrsPort}` };
   }
 
   private async forward(client: Client, port: number): Promise<number> {

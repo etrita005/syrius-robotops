@@ -291,25 +291,35 @@ async function main(): Promise<void> {
     ? new MockSshTunnelManager()
     : new SshTunnelManager({ username: SSH_USERNAME, password: SSH_PASSWORD, verifyHost: verifyVisualizationHost });
   const navigation = new NavigationService({
-    robots: robotService, mock: config.runtime.mock, directory: config.database.path, verifyHost: verifyVisualizationHost,
-    broadcast: status => sseManager.broadcast("navigation.status", status),
+    robots: robotService,
+    mock: config.runtime.mock,
+    directory: config.database.path,
+    verifyHost: verifyVisualizationHost,
+    broadcast: (status) => sseManager.broadcast("navigation.status", status),
   });
   const robotVisualizationService = new RobotVisualizationService(
-    robotService, tunnelManager, navigation.closePage.bind(navigation), navigation.openPage.bind(navigation),
+    robotService,
+    tunnelManager,
+    navigation.closePage.bind(navigation),
+    navigation.openPage.bind(navigation),
   );
-  robotService.onIdentityChange = (solutionId, robotId) => navigation.closeSolution(solutionId, robotId);
+  robotService.onIdentityChange = (solutionId, robotId) => {
+    navigation.closeSolution(solutionId, robotId);
+    navigation.catalog.cleanup(solutionId, robotId);
+  };
 
   taskFlowEngine.setFlowContext({ memStore: memStoreInstance, artifactService });
 
   solutionService.onSolutionRemove((solutionId: string) => {
     navigation.closeSolution(solutionId);
+    navigation.catalog.cleanup(solutionId);
     robotService.removeSolutionCache(solutionId);
     void tunnelManager.closeSolution(solutionId, "solution-removed").catch((err: unknown) => {
       log.warn({ solutionId, err: err instanceof Error ? err.message : String(err) }, "Visualization tunnel cleanup failed");
     });
   });
   solutionService.onSolutionClose((solutionId: string) => {
-    navigation.closeSolution(solutionId);
+    navigation.detachSolution(solutionId);
     robotService.removeSolutionCache(solutionId);
     void tunnelManager.closeSolution(solutionId, "solution-closed").catch((err: unknown) => {
       log.warn({ solutionId, err: err instanceof Error ? err.message : String(err) }, "Visualization tunnel cleanup failed");
@@ -319,7 +329,11 @@ async function main(): Promise<void> {
   const app = new Hono();
 
   const defaultCors = cors();
-  app.use("*", (c, next) => isVisualizationSessionPath(c.req.path) || c.req.path.includes('/navigation/') ? next() : defaultCors(c, next));
+  app.use("*", (c, next) =>
+    isVisualizationSessionPath(c.req.path) || c.req.path.includes("/navigation/") || c.req.path.startsWith("/api/site-objects")
+      ? next()
+      : defaultCors(c, next),
+  );
 
   app.use("*", async (c, next) => {
     const start = Date.now();

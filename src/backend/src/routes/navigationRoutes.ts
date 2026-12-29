@@ -1,3 +1,4 @@
+import { previewObject } from '../services/navigation/siteObjects.js';
 import { Hono, type Context } from 'hono';
 import { AppError } from '../errors/appErrors.js';
 import type { Body } from '../services/navigation/controller.js';
@@ -6,10 +7,9 @@ import type { NavigationService } from '../services/navigation/service.js';
 import { Simulator } from '../services/navigation/simulator.js';
 import { localOriginOnly } from './robotVisualizationRoutes.js';
 
-const proof = ['pageInstanceId', 'controlEpoch', 'leaseToken'];
 const fields = {
   tasks: [
-    ...proof,
+    'pageInstanceId',
     'requestId',
     'expectedTaskId',
     'mode',
@@ -17,10 +17,10 @@ const fields = {
     'pointsVersion',
     'rounds',
     'visualizationPageInstanceId',
-    'confirmLiveMotion',
+    'retryCount',
+    'bindingsVersion',
   ],
-  stop: [...proof, 'requestId', 'taskId', 'reason'],
-  heartbeat: proof,
+  stop: ['pageInstanceId', 'requestId', 'taskId', 'reason'],
   revoke: ['pageInstanceId'],
   verify: ['taskId'],
 };
@@ -42,6 +42,8 @@ export function createNavigationRoutes(service: NavigationService, peer?: (conte
   const base = '/api/solutions/:solutionId/robots/:robotId/navigation';
   const scope = (c: Context) => ({ solutionId: c.req.param('solutionId')!, robotId: c.req.param('robotId')! });
   router.use(`${base}/*`, localOriginOnly(peer));
+  router.use('/api/site-objects', localOriginOnly(peer));
+  router.use('/api/site-objects/*', localOriginOnly(peer));
   router.use('/api/navigation/alerts', localOriginOnly(peer));
   router.onError((error, c) => {
     if (error instanceof NavigationError) return c.json({ error: error.code, message: error.message }, error.status);
@@ -49,6 +51,46 @@ export function createNavigationRoutes(service: NavigationService, peer?: (conte
     return c.json({ error: 'DEVICE_UNAVAILABLE', message: 'Navigation unavailable' }, 503);
   });
   router.get('/api/navigation/alerts', async (c) => c.json(await service.restoreAlerts()));
+  const objectFields = ['kind', 'carrierType', 'installPointWkt', 'footprintWkt', 'perceptionWkt', 'kinematicsText'];
+  router.get('/api/site-objects', (c) => c.json(service.catalog.list()));
+  router.post('/api/site-objects', async (c) =>
+    c.json(service.catalog.add(await input(c, ['name', ...objectFields])), 201),
+  );
+  router.put('/api/site-objects/:id', async (c) =>
+    c.json(service.updateObject(c.req.param('id'), await input(c, ['name', 'revision', ...objectFields]))),
+  );
+  router.delete('/api/site-objects/:id', (c) => {
+    service.removeObject(c.req.param('id'), c.req.query('revision'));
+    return c.body(null, 204);
+  });
+  router.post('/api/site-objects/preview', async (c) => c.json(previewObject(await input(c, objectFields))));
+  router.put(`${base}/points/:pointId/object`, async (c) =>
+    c.json(
+      await service.bind(
+        scope(c),
+        c.req.param('pointId'),
+        await input(c, ['pointsVersion', 'bindingsVersion', 'objectId', 'visualizationPageInstanceId']),
+      ),
+    ),
+  );
+  router.post(`${base}/carrier`, async (c) =>
+    c.json(
+      await service.carrier(
+        scope(c),
+        await input(c, [
+          'requestId',
+          'action',
+          'objectId',
+          'revision',
+          'visualizationPageInstanceId',
+          'resolveOperationId',
+        ]),
+      ),
+    ),
+  );
+  router.get(`${base}/carrier`, async (c) =>
+    c.json((await service.resolve(scope(c))).status(scope(c)).carrierWrite ?? null),
+  );
   router.get(`${base}/status`, async (c) => {
     const controller = await service.resolve(scope(c));
     return c.json(controller.status(scope(c)));
@@ -68,8 +110,6 @@ export function createNavigationRoutes(service: NavigationService, peer?: (conte
       switch (action) {
         case 'tasks':
           return c.json(service.create(controller, alias, body), 202);
-        case 'heartbeat':
-          return c.json(controller.heartbeat(alias, body));
         case 'revoke':
           return c.json(controller.revoke(alias, body.pageInstanceId));
         case 'stop':

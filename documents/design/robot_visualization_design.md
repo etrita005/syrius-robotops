@@ -9,8 +9,9 @@
 1. **设置后端 `SshTunnelManager`**：SSH 连接、本地监听端口和活动 TCP 连接都是后端资源，不能由 React 组件可靠持有。管理器负责并发隔离、幂等关闭、租约回收和后端退出清理。
 2. **使用现有 `ssh2`，不启动系统 `ssh` 子进程**：避免依赖 sshpass、交互式密码输入和本机 SSH 配置，同时复用项目已有认证参数。转发行为与用户给出的 OpenSSH 命令等价。
 3. **显式关闭与心跳租约并存**：正常离开页面用 `fetch(..., { keepalive: true })` 或 `navigator.sendBeacon()` 立即通知后端；心跳超时用于浏览器崩溃、进程被杀或关闭通知丢失的兜底。
-4. **页面会话与 WebSocket 连接分离**：Disconnect 先撤销本页[导航控制](robot_navigation_design.md)，再关闭 WebSocket。隧道心跳继续，Connect 可复用隧道。导航停止核实独立于可视化隧道。直连和隧道均登记可视化页面，离页均发 close-page。普通模式启动导航时，后端另建只订阅 slam_pose 的监视连接，核对实际定位图，运动指令经独立 VRS 通道下发。
+4. **页面会话与 WebSocket 连接分离**：Disconnect 仅关闭页面 WebSocket，已受理的[导航控制](robot_navigation_design.md)任务在后端继续。隧道心跳继续，Connect 可复用隧道。导航使用独立的定位、控制与停止通道，页面租约仅回收可视化隧道。直连和隧道均登记可视化页面，离页均发 close-page。普通模式启动导航时，后端另建只订阅 slam_pose 的监视连接，核对实际定位图，运动指令经独立 VRS 通道下发。
 5. **本地端口优先 10081、冲突时动态分配**：保留示例命令的默认行为，同时避免多页面或本机已有服务造成冲突。
+6. **导航任务设计**　重试与到点动作由后端串行执行。共享对象库、点位关联和 VRS 暂存协议见[载具与设施设计](navigation_vrs_and_carriers.md)。监视连接仅用于接收定位与轮廓等数据。
 
 ## 2. 总体架构
 
@@ -473,6 +474,14 @@ sequenceDiagram
 - 主 HTTP 服务继续遵守 FR-PKG-013 固定端口策略；动态 `listen(0)` 只用于短生命周期 `127.0.0.1` 转发 listener，不修改 `server.port`。打包验收覆盖 Windows/Linux 目标平台上的 listener 创建、转发和释放。
 - 当前没有 Web Worker、自动带宽算法或自动 Topic 发现。Three.js 当前为正交 2D 场景，持续 rAF 和主线程解码的性能保持参考实现，后续优化不得冒充本集成已交付能力。
 
+### 8.1 实时图像放大
+
+`ImagePanel` 的三个 `ImageTile` 各自持有 `rateHz` 与 `useDecodedImage`。每路保留一个正在解码的帧和一个待解码的最新帧。放大状态只属于有效帧对应的 `LiveImage`，不进入图层配置、连接管理或解码调度。打开和关闭不改变节流计时、待处理帧及最近六次成功解码的频率统计。Full 沿用不设时间间隔的处理方式。
+
+`LiveImage` 在缩略图按钮与原生 `dialog` 之间移动同一块 Canvas。浏览器按比例缩放其显示尺寸，保留原始像素尺寸。只有新帧到达时才更新画布。普通和顶视相机沿用 JPEG 旋转 180° 绘制，深度图沿用纵向翻转、无效值及 5000 mm 上限的伪彩处理。解码出错时提示错误，保留最后成功帧及其原时间戳。
+
+Esc 和关闭按钮先关闭对话框以恢复焦点，再切回缩略图。浮窗键盘事件不会触发外层 Sheet 的关闭。可停止导航时，页面把已有的停止操作传入浮窗。仅点击 Stop navigation 才调用该操作。Topic 转为 waiting、stale 或 cleared 时取消待解码帧、丢弃迟到结果、释放位图并卸载浮窗。重新收到有效帧后只恢复缩略图。
+
 ## 9. UI/UX 设计
 
 UI/UX 规格与线框图位于：
@@ -482,6 +491,7 @@ UI/UX 规格与线框图位于：
 - [SSH 隧道并已连接](../ui-ux/solution-management/robots/robot-visualization/02_tunnel_connected.png)
 - [手动断开但隧道保留](../ui-ux/solution-management/robots/robot-visualization/03_tunnel_disconnected.png)
 - [320 px 窄屏布局](../ui-ux/solution-management/robots/robot-visualization/04_mobile_connected.png)
+- [相机与深度图实时放大](../ui-ux/solution-management/robots/robot-visualization/imagery/index.md)
 
 机器人列表现有网格和列表线框图同步更新 Diagnostics 与 robot_visualization 图标入口：
 
