@@ -609,18 +609,29 @@ def draw_robot_visualization_page(filename, alias, address, ssh_port, things_id,
         global_path = [(580, 690), (620, 650), (660, 610), (730, 590), (760, 540), (850, 480), (920, 380), (1040, 340)]
         if navigation:
             global_path = [(820, 618), (850, 480), (913, 465), (913, 380), (1010, 380)]
+        if navigation in ("dock", "lift"):
+            global_path = [(820, 618), (850, 480), (913, 465), (913, 380)]
+        if navigation in ("charge", "depart"):
+            global_path = [(820, 618), (715, 525), (715, 380), (680, 380)]
+        if navigation in ("unlift", "undock", "completed"):
+            global_path = [(1010, 380), (913, 380), (913, 479), (951, 517)]
         draw.line(global_path, fill="#0f62fe", width=5, joint="curve")
         local_path = global_path[:3] if navigation else [(820, 616), (850, 565), (850, 480), (900, 430)]
         draw.line(local_path, fill="#8a3ffc", width=3)
         end_x, end_y = global_path[-1]
         draw.ellipse((end_x-8, end_y-8, end_x+8, end_y+8), outline="#0f62fe", width=3)
-        robot = [(820, 590), (792, 646), (848, 646)]
+        arrival = navigation in NAVIGATION_POSES
+        rx, ry = NAVIGATION_POSES.get(navigation, (820, 618))
+        robot = [(rx, ry-28), (rx-28, ry+28), (rx+28, ry+28)]
         draw.polygon(robot, fill="#24a148", outline="#161616")
-        draw.line((820, 618, 820, 574), fill="#161616", width=3)
+        draw.line((rx, ry, rx, ry-44), fill="#161616", width=3)
         for dx, dy in [(-130, -80), (-90, -130), (-35, -150), (35, -150), (90, -130), (130, -80)]:
-            draw.line((820, 618, 820+dx, 618+dy), fill="#fa4d56", width=1)
-            draw.ellipse((816+dx, 614+dy, 824+dx, 622+dy), fill="#fa4d56")
-        draw.text((858, 642), "AGV pose", fill="#161616", font=FONT_SM)
+            if arrival:
+                dx, dy = dx//2, dy//2
+            draw.line((rx, ry, rx+dx, ry+dy), fill="#fa4d56", width=1)
+            draw.ellipse((rx+dx-4, ry+dy-4, rx+dx+4, ry+dy+4), fill="#fa4d56")
+        pose_label = (rx-34, ry+31) if arrival else (858, 642)
+        draw.text(pose_label, "AGV pose", fill="#161616", font=FONT_SM)
         draw.text((556, 300), "Global Map / Laser / Hybrid A* Path", fill="#525252", font=FONT_SM)
     else:
         draw.text((650, 466), "No robot data", fill="#525252", font=FONT_LG)
@@ -639,7 +650,10 @@ def draw_robot_visualization_page(filename, alias, address, ssh_port, things_id,
 
     if navigation:
         draw_navigation_inspector(draw, navigation)
-        directory = os.path.join(ROBOT_VISUALIZATION_DIR, "navigation")
+        library = navigation in LIBRARY_STATES
+        if navigation in ("create", "invalid", "details", "edit"):
+            draw_object_dialog(img, navigation)
+        directory = os.path.join(ROBOT_VISUALIZATION_DIR, "carriers-and-facilities" if library else "navigation")
         os.makedirs(directory, exist_ok=True)
         img.save(os.path.join(directory, filename))
         return
@@ -681,17 +695,101 @@ def draw_robot_visualization_page(filename, alias, address, ssh_port, things_id,
     path = os.path.join(ROBOT_VISUALIZATION_DIR, filename)
     img.save(path)
     print(f"Saved {os.path.relpath(path, BASE_DIR)}")
+    return img
+
+
+def page_robot_imagery(img):
+    directory = os.path.join(ROBOT_VISUALIZATION_DIR, "imagery")
+    os.makedirs(directory, exist_ok=True)
+    ink, muted, dark = "#161616", "#525252", "#0d0d0d"
+    bars = ["#262626", "#0f62fe", "#da1e28", "#d02670", "#24a148", "#08bdbd", "#f1c21b", "#f4f4f4"]
+
+    def draw_frame(draw, x, y, width, height, source):
+        if source == "Depth":
+            stops = [(255, 0, 0), (255, 255, 0), (0, 255, 0), (0, 255, 255), (0, 0, 255)]
+            for dx in range(width):
+                pos = 4 * dx / (width - 1)
+                i = min(3, int(pos))
+                color = tuple(round(a + (b-a) * (pos-i)) for a, b in zip(stops[i], stops[i+1]))
+                draw.line((x+dx, y, x+dx, y+height-1), fill=color)
+        else:
+            for i, color in enumerate(bars if source == "Camera" else bars[::-1]):
+                draw.rectangle((x+i*width//8, y, x+(i+1)*width//8-1, y+height-1), fill=color)
+
+    def viewer(background, source, size, width, height, rate, timestamp, filename):
+        overlay = Image.blend(background, Image.new("RGB", background.size, "black"), 0.68)
+        draw = ImageDraw.Draw(overlay)
+        x, y = (background.width-width)//2, (background.height-height-88)//2
+        draw.rectangle((x-1, y-1, x+width, y+height+88), fill="white", outline="#c6c6c6")
+        draw.text((x+14, y+22), source, font=get_font(16), fill=ink, anchor="lm")
+        draw.text((x+92, y+22), size, font=FONT_SM, fill=muted, anchor="lm")
+        draw.text((x+width-22, y+21), "×", font=get_font(22), fill=ink, anchor="mm")
+        draw_frame(draw, x, y+44, width, height, source)
+        draw.text((x+14, y+height+66), f"t={timestamp:.3f} · {rate:.1f} Hz", font=FONT_SM, fill=muted, anchor="lm")
+        draw.text((x+width-14, y+height+66), f"{rate} fps", font=FONT_SM, fill=ink, anchor="rm")
+        overlay.save(os.path.join(directory, filename))
+
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((541, 763, 1099, 913), fill="white")
+    draw.text((556, 770), "Imagery", fill=ink, font=FONT_SM)
+    draw.text((556, 785), "3 of 3 streams · independent on/off and rate", fill=muted, font=get_font(10))
+    draw.text((1086, 780), "Collapse  ^", fill="#0f62fe", font=FONT_SM, anchor="rm")
+    for i, (source, rate) in enumerate((("Camera", "5 fps"), ("Top camera", "Full"), ("Depth", "2 fps"))):
+        x = 553+i*181
+        draw.rectangle((x, 805, x+173, 901), fill=dark)
+        width = 128 if source == "Depth" else 170
+        draw_frame(draw, x+(174-width)//2, 805, width, 96, source)
+        draw.rectangle((x, 805, x+173, 824), fill="#262626")
+        draw.text((x+7, 809), source, fill="white", font=get_font(10))
+        draw.ellipse((x+157, 809, x+166, 818), outline="white")
+        draw.line((x+165, 817, x+169, 821), fill="white")
+        draw.line((x+159, 814, x+164, 814), fill="white")
+        draw.line((x+162, 811, x+162, 816), fill="white")
+        draw.rectangle((x, 880, x+173, 901), fill="#262626")
+        draw.ellipse((x+6, 888, x+11, 893), fill="#42be65")
+        draw.text((x+16, 885), "t=11.000", fill="#c6c6c6", font=get_font(10))
+        draw.text((x+84, 885), rate + "  v", fill="white", font=get_font(10))
+        draw.text((x+147, 885), "On", fill="#78a9ff", font=get_font(10))
+    img.save(os.path.join(directory, "01_streams.png"))
+    viewer(img, "Camera", "640 × 360 · JPEG", 1152, 648, 5, 11.2, "02_camera.png")
+
+    mobile = Image.new("RGB", (320, 568), "white")
+    draw = ImageDraw.Draw(mobile)
+    draw.rectangle((0, 0, 319, 47), fill=ink)
+    draw.text((14, 14), "RobotOps Studio", fill="white", font=FONT_MD)
+    draw.text((16, 70), "Imagery", fill=ink, font=FONT_LG)
+    draw.text((16, 100), "Independent camera and depth streams", fill=muted, font=FONT_SM)
+    draw.rectangle((16, 372, 303, 536), fill=dark)
+    draw.text((32, 504), "t=2.000 · 2.0 Hz", fill="#c6c6c6", font=FONT_SM)
+    draw.text((182, 504), "2 fps       On", fill="white", font=FONT_SM)
+    viewer(mobile, "Depth", "160 × 120 · RAW", 306, 230, 2, 2, "03_depth_mobile.png")
+
+
+NAVIGATION_POSES = {"applying": (1010, 380), "lift": (1010, 380), "dock": (913, 380),
+                    "unlift": (951, 517), "undock": (951, 517), "completed": (892, 517),
+                    "charge": (680, 380), "depart": (592, 380)}
+
+LIBRARY_STATES = ("library", "create", "invalid", "pending", "delete", "details", "edit")
 
 
 def draw_navigation_inspector(draw, state):
     blue, ink, muted, border = "#0f62fe", "#161616", "#525252", "#d8dce0"
     purple, danger, white = "#6929c4", "#da1e28", "white"
-    enabled = state not in ("off", "unconfirmed")
-    live = state == "live"
-    running = state in ("loop", "stopping")
+    library = state in LIBRARY_STATES
+    phases = {"dock": (1, "Dock", "Retry 1 of 3 in 1 s    ·    Failed to detect dock"),
+              "lift": (1, "Lift", "Dock complete    ·    Set Bay cart after lift"),
+              "unlift": (3, "Unlift", "Lower Bay cart before clearing"),
+              "undock": (3, "Undock", "Clear accepted    ·    Leaving Bay cart"),
+              "charge": (0, "Dock to charge", "Navigation complete    ·    Aligning with charger"),
+              "depart": (1, "Undock from charge", "Verify distance > 1.0 m before navigating")}
+    phase = phases.get(state)
+    enabled = not library and state not in ("off", "unconfirmed", "background")
+    live = phase or state in ("live", "binding", "retry", "failed", "applying", "completed")
+    running = phase or state in ("loop", "stopping", "retry", "applying")
     stopping = state == "stopping"
-    selected = {0, 1, 3} if running or state == "random" else set()
-    focus = 2 if stopping else 1
+    selected = {0, 1, 3} if running or state in ("random", "failed", "completed") else set()
+    focus = phase[0] if phase else 2 if stopping else 1
+    active_point = phase[0] if phase else 1
 
     def label(x, y, value, color=ink, size=13, align="lm"):
         draw.text((x, y), value, fill=color, font=get_font(size), anchor=align)
@@ -703,11 +801,18 @@ def draw_navigation_inspector(draw, state):
         rect(x, y, w, 36, fill)
         label(x+12, y+18, value, muted if fill == border else white)
 
+    def library_header(y):
+        rect(1116, y, 344, 1, border)
+        label(1132, y+21, "Carriers & facilities", ink, 16)
+        delta = 4 if library else -4
+        draw.line((1426, y+21+delta, 1433, y+21-delta, 1440, y+21+delta), fill=ink, width=2)
+
     # A single world-to-canvas scale for the pose, legend and point data.
     points = [("Dock A", 592, 380), ("Pick B", 1010, 380), ("Pack C", 592, 517),
               ("Rack D", 951, 517), ("Gate E", 592, 659), ("Sort F", 950, 659)]
     coords = [f"{(x-820)/42+6:.2f}, {(618-y)/42+4:.2f}" for _, x, y in points]
-    rect(542, 195, 548, 25, white)
+    rect(542, 176, 548, 44, white)
+    label(556, 188, "Live operations", ink, 14)
     label(556, 208, "2D   /   map · AGV-01   /   192.168.1.101:10081", muted, 12)
     rect(985, 180, 110, 35, white)
     label(1084, 199, "Imagery 0 on", muted, 12, "rm")
@@ -718,13 +823,19 @@ def draw_navigation_inspector(draw, state):
     label(1080, 723, "Global Map   /   M2     ·     Marker  +", muted, 12, "rm")
     if enabled:
         for i, (name, x, y) in enumerate(points):
-            target = running and i == 1
+            target = running and i == active_point
             hover = state == "hover" and i == 2
             color = purple if target else blue if i in selected else ink
             if target:
                 draw.ellipse((x-13, y-13, x+13, y+13), outline=purple, width=3)
             draw.ellipse((x-7, y-7, x+7, y+7), fill=color, outline=white, width=2)
             left = x-111 if i == 1 else x+13
+            if (state, i) in (("applying", 1), ("lift", 1), ("unlift", 3), ("undock", 3)):
+                left = x-136
+            if i == 0 and state in ("depart", "charge"):
+                left = x+131
+            if state == "dock" and i == 1:
+                left = x-234
             rect(left, y-22, 95, 44, "#edf5ff" if i == focus else white,
                  blue if hover or i == focus else border)
             label(left+8, y-9, name, blue if hover else ink)
@@ -733,29 +844,47 @@ def draw_navigation_inspector(draw, state):
                 rect(left+8, y, 43, 1, blue)
                 rect(left, y-56, 141, 28, ink)
                 label(left+9, y-42, "Select Pack C", white, 12)
-    if running or state == "unconfirmed":
-        rect(540, 174, 560, 48, "#fff1f1" if not enabled else "#f6f2ff")
+    if state == "failed":
+        rect(540, 174, 560, 48, "#fff1f1")
+        rect(540, 174, 4, 48, danger)
+        label(556, 188, "Failed   /   Pick B   ·   Round 1 of 2   ·   Attempt 4 of 4", "#a2191f", 14)
+        label(556, 208, "Timed out waiting for global CSpace    ·    VRS 9000", ink, 12)
+    elif running or state in ("unconfirmed", "background"):
+        rect(540, 174, 560, 48, "#fff1f1" if state == "unconfirmed" else "#f6f2ff")
         title = "AGV-01  /  Stop unconfirmed" if not enabled else (
             "Stopping Pick B   /   Next: Pack C" if stopping else "Loop   /   Pick B   /   Round 1 of 2")
+        if state == "retry":
+            title = "Pick B   /   Retry 2 of 3 in 2 s"
+        if state == "applying":
+            title = "Reached Pick B   /   Setting Bay cart"
+        if state == "background":
+            title = "Background   /   Pick B   /   Point 2 of 3   /   Round 1 of 2"
+        if phase:
+            title = f"{phase[1]}   /   {points[active_point][0]}   /   Round 1 of 2"
         label(556, 198, title, ink, 14)
-        button(942, 180, 148, "Stop navigation" if enabled else "Retry stop", danger)
+        button(942, 180, 148, "Retry stop" if state == "unconfirmed" else "Stop navigation", danger)
 
     rect(1116, 174, 344, 760, white, border)
     label(1132, 196, "Robot State", ink, 15)
     label(1444, 196, "AGV-01", muted, 12, "rm")
-    label(1132, 225, "Pose    6.00, 4.00, 1.57", muted)
+    px, py = NAVIGATION_POSES.get(state, (820, 618))
+    pose = f"{(px-820)/42+6:.2f}, {(618-py)/42+4:.2f}"
+    label(1132, 225, f"Pose    {pose}, 1.57", muted)
     label(1444, 225, "0.05 s", muted, 12, "rm")
     rect(1116, 246, 344, 1, border)
     label(1132, 272, "Navigation control", ink, 16)
     if enabled:
         rect(1296, 261, 78, 22, "#fff1f1" if live else "#edf5ff")
         label(1335, 272, "Live robot" if live else "Simulation", ink, 12, "mm")
-    label(1394, 272, "On" if enabled else "Off", muted, 12, "rm")
+    label(1399, 272, "On" if enabled else "Off", muted, 12, "rm")
     draw.rounded_rectangle((1404, 261, 1444, 283), radius=11, fill="#198038" if enabled else "#8d8d8d")
     x = 1433 if enabled else 1415
     draw.ellipse((x-8, 264, x+8, 280), fill=white)
     if not enabled:
         y = 300
+        if state == "background":
+            label(1132, y+10, "Backend task   ·   Running", purple)
+            y += 32
         if state == "unconfirmed":
             rect(1132, y, 312, 128, "#fff1f1")
             rect(1132, y, 4, 128, danger)
@@ -763,6 +892,11 @@ def draw_navigation_inspector(draw, state):
             label(1148, y+48, "Robot may still move. Check on site.")
             button(1148, y+74, 118, "Retry stop", danger)
             y += 144
+        library_header(y)
+        if library:
+            draw_object_library(draw, state, label, rect, button)
+            return
+        y += 42
         for title, detail in [("Path Properties", "Global path    /    5 poses"),
                               ("Sensor Status", "IMU    /    Ready"), ("Other Robots", "1 visible"),
                               ("Topics / Stats", "slam_pose    /    20.0 Hz"), ("Markers", "Pivot    /    1")]:
@@ -776,7 +910,8 @@ def draw_navigation_inspector(draw, state):
     label(1444, 312, "Refresh", blue, 13, "rm")
     label(1132, 340, "Select all", blue)
     label(1210, 340, "Invert selection", blue)
-    label(1430, 340, "X, Y (m)", muted, 12, "rm")
+    label(1430, 340, "Object on arrival", muted, 12, "rm")
+    bindings = ["charger", "Bay cart", "None", "Empty", "Gate 02"]
     for i, (name, _, _) in enumerate(points[:5]):
         y = 358+40*i
         rect(1132, y, 312, 39, "#edf5ff" if focus == i else "#f4f4f4")
@@ -785,64 +920,300 @@ def draw_navigation_inspector(draw, state):
         rect(1145, y+12, 16, 16, blue if i in selected else white, muted)
         if i in selected:
             draw.line((1148, y+20, 1152, y+24, 1158, y+16), fill=white, width=2)
-        label(1173, y+20, name)
-        if i == 1 and running:
-            label(1240, y+20, "Target", purple, 12)
-        label(1430, y+20, coords[i], muted, 12, "rm")
+        label(1173, y+11, name)
+        label(1173, y+28, coords[i]+" m", muted, 11)
+        if i == active_point and running:
+            label(1222, y+11, "Target", purple, 11)
+        rect(1293, y+4, 137, 32, white, blue if state == "binding" and i == 1 else border)
+        label(1302, y+20, bindings[i], muted if bindings[i] == "None" else ink, 12)
+        draw.line((1411, y+18, 1416, y+23, 1421, y+18), fill=ink, width=1)
     rect(1439, 358, 5, 166, "#8d8d8d")
-    label(1132, 582, "Create task", ink, 14)
+    label(1132, 578, "Create task", ink, 14)
+    label(1444, 578, "Next plan" if running else "From current pose", muted, 12, "rm")
+    loop = phase or state in ("loop", "retry", "failed", "applying", "completed")
     for i, mode in enumerate(["Point to point", "Loop", "Random"]):
-        active = i == {"loop": 1, "random": 2}.get(state, 0)
-        rect(1132+104*i, 602, 103, 32, "#393939" if active else "#e8e8e8")
-        label(1184+104*i, 618, mode, white if active else ink, 12, "mm")
-    if state == "loop":
-        label(1132, 658, "Rounds")
-        rect(1196, 642, 90, 32, "#f4f4f4")
-        label(1205, 658, "−     2     +")
-        label(1301, 658, "0 = continuous", muted, 12)
-    elif state == "random":
-        label(1132, 658, "3 checked   /   One visit per point")
+        active = i == (1 if loop else 2 if state == "random" else 0)
+        rect(1132+104*i, 596, 103, 32, "#393939" if active else "#e8e8e8")
+        label(1184+104*i, 612, mode, white if active else ink, 12, "mm")
+    if loop:
+        label(1132, 654, "Rounds")
+        rect(1189, 638, 85, 32, "#f4f4f4")
+        label(1197, 654, "−    2    +")
     else:
-        label(1132, 658, "Current pose   →   "+points[focus][0])
-    if live:
-        rect(1132, 681, 312, 87, "#fff1f1")
-        rect(1142, 693, 16, 16, white, muted)
-        label(1168, 701, "Live motion · I verified the robot, map and", ink, 12)
-        label(1168, 718, "target. I have exclusive control, the area is", ink, 12)
-        label(1168, 735, "clear and the emergency stop is within", ink, 12)
-        label(1168, 752, "reach.", ink, 12)
-        button(1132, 778, 312, "Start navigation", border)
-        label(1132, 834, "Confirm the on-site checks before starting.", muted, 12)
-        rect(1117, 854, 342, 76, "#f4f4f4")
-        label(1132, 874, "Current task", ink, 14)
-        label(1444, 874, "Idle", purple, 13, "rm")
-        label(1132, 901, "No active task")
+        label(1132, 654, "3 points · once each" if state == "random" else "Target   "+points[focus][0])
+    label(1296, 654, "Retries")
+    rect(1358, 638, 86, 32, "#f4f4f4")
+    label(1367, 654, "−    3    +")
+    applying = state == "applying"
+    label(1132, 685, "Stop cancels the next plan." if stopping else
+          "Waiting for VRS to accept the carrier." if applying else
+          "Starting will replace the current task." if running else
+          "0 rounds = continuous   ·   3 retries per point" if loop else
+          "Up to 4 attempts per point, including the first.", muted, 12)
+    button(1132, 702, 312, "Start navigation", border if stopping or applying else blue)
+    failed = state == "failed"
+    waiting = state == "retry"
+    status = {"stopping": "Stopping", "retry": "Retrying", "applying": "Setting carrier",
+              "failed": "Failed", "completed": "Completed", "loop": "Running"}.get(state, "Idle")
+    if phase:
+        status = phase[1]
+    rect(1117, 750, 342, 139, "#fff1f1" if failed else "#fff8e1" if waiting else "#f4f4f4")
+    label(1132, 768, "Current task", ink, 14)
+    label(1444, 768, status, danger if failed else purple, 13, "rm")
+    if running or failed:
+        index = [0, 1, 3].index(active_point)+1
+        label(1132, 792, f"Loop   /   {points[active_point][0]}   /   Point {index} of 3   /   Round 1 of 2")
+        if phase:
+            label(1132, 818, phase[2], muted, 12)
+        elif failed or waiting:
+            label(1132, 812, "Timed out waiting for global CSpace", ink, 13)
+            label(1132, 832, "VRS 9000    ·    "+("Attempt 4 of 4" if failed else "Retry 2 of 3 in 2 s"), muted, 12)
+            if failed:
+                rect(1117, 750, 4, 139, danger)
+                label(1132, 862, "View all 4 attempts   →", blue)
+        else:
+            label(1132, 818, "Waiting for confirmation before Pack C" if stopping else
+                  "Arrived   ·   Bay cart   ·   Request sent" if applying else
+                  "8.40 m remaining   ·   On arrival: Bay cart", muted, 12)
+        if running:
+            button(1132, 845, 312, "Stop and cancel replacement" if stopping else "Stop navigation", danger)
+    elif state == "completed":
+        label(1132, 793, "Loop   /   Rack D   /   Point 3 of 3   /   Round 2 of 2")
+        label(1132, 818, "Clear carrier accepted by VRS", ink, 13)
+        label(1132, 840, "Undock complete   ·   Check observed shape", muted, 12)
+        label(1132, 865, "View carrier status   →", blue, 12)
+    else:
+        label(1132, 795, "No active task")
+        label(1132, 819, "Visit each checked point once." if state == "random" else
+              "Pick B   ·   Dock, lift and set Bay cart", muted, 12)
+        button(1132, 845, 312, "Stop navigation", border)
+    library_header(890)
+    if state == "binding":
+        rect(1157, 437, 278, 321, "#c6c6c6")
+        rect(1153, 433, 278, 321, white, border)
+        label(1166, 452, "Pick B    /    On arrival", ink, 14)
+        for i, (name, kind) in enumerate([("None", "Keep current carrier"), ("Empty", "Unload or clear"),
+                                          ("Bay cart", "Dock + Lift"), ("bbc", "Set carrier"),
+                                          ("charger", "Charger"),
+                                          ("Gate 02", "Gate"), ("Lift A", "Elevator"), ("Work area", "Other")]):
+            y = 470 + i * 31
+            rect(1154, y, 276, 30, "#edf5ff" if i == 2 else "#f4f4f4")
+            label(1166, y+15, name, blue if i == 2 else ink)
+            label(1418, y+15, kind, muted, 12, "rm")
+        label(1166, 734, "Gate, elevator and other are labels only.", muted, 12)
+
+
+def draw_object_library(draw, state, label, rect, button):
+    ink, muted, blue, red = "#161616", "#525252", "#0f62fe", "#da1e28"
+    border = "#d8dce0"
+    pending, deleting = state == "pending", state == "delete"
+    rect(1132, 347, 312, 89, "#fff8e1" if pending else "#edf5ff")
+    rect(1132, 347, 3, 89, "#f1c21b" if pending else blue)
+    label(1145, 364, "AGV-01   /   Live robot", ink, 13)
+    label(1145, 384, "VRS    ·    Clear accepted" if pending else "VRS    ·    No recent request", muted, 12)
+    label(1145, 403, "Pending sync on the next behavior." if pending else "Changes sync on the next behavior.", ink, 12)
+    label(1145, 421, "Observed shape    ·    Bay cart" if pending else "Observed shape    ·    No carrier", muted, 12)
+    rect(1132, 448, 157, 36, "#f4f4f4")
+    label(1142, 466, "All types         ⌄")
+    button(1297, 448, 147, "Add object    +")
+    for x, name in [(1142, "Name"), (1237, "Type"), (1296, "Source"), (1371, "Actions")]:
+        label(x, 506, name, muted, 12)
+    selected = 0 if pending else 2
+    objects = [("Empty", "Carrier"), ("cart", "Carrier"), ("Bay cart", "Carrier"),
+               ("charger", "Charger"), ("Gate 02", "Gate"), ("Lift A", "Elevator"), ("Work area", "Other")]
+    for i, (name, kind) in enumerate(objects):
+        y = 523 + 34*i
+        rect(1132, y, 312, 33, "#edf5ff" if i == selected else "#f4f4f4")
+        if i == selected:
+            rect(1132, y, 3, 33, blue)
+        label(1142, y+16, name, blue if i == selected else ink, 13)
+        label(1237, y+16, kind, muted, 12)
+        cy = y + 16
+        if i in (0, 1, 3):
+            draw.arc((1317, cy-7, 1325, cy+1), 180, 360, fill=muted, width=1)
+            draw.rectangle((1316, cy-2, 1326, cy+6), outline=muted)
+        else:
+            draw.ellipse((1318, cy-7, 1324, cy-1), outline="#6929c4")
+            draw.arc((1315, cy+1, 1327, cy+12), 180, 360, fill="#6929c4")
+            draw.polygon([(1390, cy+6), (1391, cy+2), (1400, cy-7), (1404, cy-3), (1395, cy+6)], outline=blue)
+            draw.line((1398, cy-5, 1402, cy-1), fill=blue)
+            color = "#a8a8a8" if i == 2 else red
+            draw.line((1420, cy-5, 1434, cy-5), fill=color)
+            draw.line((1425, cy-7, 1429, cy-7), fill=color)
+            draw.rectangle((1422, cy-3, 1432, cy+7), outline=color)
+            for tx in (1425, 1429):
+                draw.line((tx, cy-1, tx, cy+5), fill=color)
+        draw.ellipse((1355, cy-5, 1371, cy+5), outline=blue)
+        draw.ellipse((1360, cy-3, 1366, cy+3), outline=blue)
+    if deleting:
+        rect(1132, 773, 312, 113, "#fff1f1")
+        label(1144, 794, "Delete Lift A?", ink, 15)
+        label(1144, 819, "Removed from the shared library.", muted, 12)
+        button(1144, 839, 140, "Cancel", "#393939")
+        button(1284, 839, 148, "Delete object", red)
+    else:
+        label(1132, 782, "Empty   /   Clear carrier" if pending else "Bay cart   /   Four-leg cart", ink, 13)
+        label(1444, 782, "Built-in" if pending else "Custom", muted, 12, "rm")
+        label(1132, 805, "Built-in objects cannot be deleted." if pending else
+              "Linked to Pick B   ·   Unlink before deleting.", muted, 12)
+        button(1132, 827, 152, "Set carrier", border if pending else blue)
+        button(1292, 827, 152, "Clear carrier", "#393939")
+        label(1132, 883, "Shared across all solutions", muted, 12)
+    rect(1116, 897, 344, 1, border)
+    label(1132, 916, "Path Properties", ink, 15)
+
+
+def draw_object_dialog(img, state):
+    invalid = state == "invalid"
+    details = state == "details"
+    img.paste(Image.blend(img, Image.new("RGB", img.size, "#161616"), 0.57))
+    draw = ImageDraw.Draw(img)
+    ink, muted, blue, red, teal = "#161616", "#525252", "#0f62fe", "#da1e28", "#007d79"
+
+    def text_at(x, y, value, size=14, color=ink):
+        draw.text((x, y), value, font=get_font(size), fill=color, anchor="lm")
+
+    def field(x, y, width, height, lines, error=False):
+        draw.rectangle((x, y, x+width, y+height), fill="white", outline=red if error else None, width=2)
+        draw.line((x, y+height, x+width, y+height), fill=red if error else "#8d8d8d")
+        for i, line in enumerate(lines):
+            text_at(x+12, y+18+21*i, line, 13)
+
+    if details:
+        draw.rectangle((272, 169, 1212, 858), fill="#f4f4f4")
+        text_at(296, 203, "Object details", 24)
+        text_at(1177, 203, "×", 23, blue)
+        text_at(296, 250, "cart", 18)
+        text_at(350, 250, "Carrier · Built-in", 14, muted)
+        draw.line((296, 272, 1188, 272), fill="#d8dce0")
+        text_at(296, 302, "Perception · WKT")
+        field(296, 319, 461, 148, [
+            "MULTIPOLYGON(((-0.605 0.44,-0.605 0.49,-0.555",
+            "0.49,-0.555 0.44,-0.605 0.44)),((0.555 0.44,0.555",
+            "0.49,0.605 0.49,0.605 0.44,0.555 0.44)),((-0.605",
+            "-0.49,-0.605 -0.44,-0.555 -0.44,-0.555 -0.49,-0.605",
+            "-0.49)),((0.555 -0.49,0.555 -0.44,0.605 -0.44,0.605",
+            "-0.49,0.555 -0.49)))"])
+        text_at(296, 486, "Footprint · WKT")
+        field(296, 503, 461, 64, ["POLYGON((0.6 0.49,0.6 -0.49,-0.6 -0.49,-0.6 0.49,",
+                                "0.6 0.49))"])
+        text_at(296, 590, "Type name")
+        field(296, 607, 461, 40, ["cart"])
+        text_at(296, 668, "Install point · WKT")
+        field(296, 685, 461, 40, ["POINT(0.0 0.0)"])
+        text_at(296, 745, "Kinematics · JSON")
+        field(296, 762, 461, 34, ["Not provided"])
+        text_at(778, 302, "Preview · Local coordinates (m)")
+        draw.rectangle((778, 319, 1188, 722), fill="white")
+        draw.rectangle((825, 362, 1141, 620), fill="#edf5ff")
+        for j in range(-7, 8):
+            draw.line((983+j*25, 338, 983+j*25, 650), fill="#e0e0e0")
+        for j in range(-6, 7):
+            draw.line((794, 491+j*25, 1172, 491+j*25), fill="#e0e0e0")
+        draw.line((794, 491, 1172, 491), fill="#8d8d8d")
+        draw.line((983, 338, 983, 650), fill="#8d8d8d")
+        draw.rectangle((825, 362, 1141, 620), outline=blue, width=2)
+        for x in (824, 1129):
+            for y in (362, 607):
+                draw.rectangle((x, y, x+13, y+13), fill="#6fd2cf", outline=teal, width=2)
+        draw.ellipse((980, 488, 986, 494), fill=ink)
+        text_at(1150, 480, "+X", 12)
+        text_at(990, 348, "+Y", 12)
+        text_at(796, 667, "■  Footprint", 13, blue)
+        text_at(900, 667, "■  Perception", 13, teal)
+        draw.ellipse((976, 484, 990, 498), outline="#8a3ffc", width=3)
+        text_at(1015, 667, "●  Install point", 13, "#8a3ffc")
+        text_at(796, 698, "Width 1.21 m · Height 0.98 m", 13, muted)
+        draw.rectangle((272, 810, 1212, 858), fill="#393939")
+        text_at(290, 834, "Done", 15, "white")
         return
-    button(1132, 684, 312, "Start navigation",
-           border if stopping else blue)
-    label(1132, 740, "Stopping navigation." if stopping else
-          "Starting will replace the current task." if running else "Select a target, then click Start navigation." if state == "hover" else "Visit each checked point once.", muted, 12)
-    rect(1117, 760, 342, 142, "#f4f4f4")
-    label(1132, 781, "Current task", ink, 14)
-    label(1444, 781, "Stopping" if stopping else "Running" if running else "Idle", purple, 13, "rm")
-    label(1132, 809, "Loop   /   Pick B   /   Point 2 of 3" if running else "No active task")
-    label(1132, 831, "Waiting for confirmation before Pack C" if stopping else
-          "Round 1 of 2    ·    8.40 m remaining" if running else "Select a row or check multiple points.", muted, 12)
-    button(1132, 850, 312, "Stop and cancel replacement" if stopping else "Stop navigation", danger if running else border)
-    label(1132, 918, "Path Properties", ink, 14)
+
+    edit = state == "edit"
+    draw.rectangle((268, 68, 1216, 892), fill="#f4f4f4")
+    text_at(296, 107, "Edit object" if edit else "Add object", 25)
+    text_at(1177, 107, "×", 26)
+    text_at(296, 157, "Name *")
+    text_at(778, 157, "Type *")
+    field(296, 174, 453, 40, ["Empty" if invalid else "Bay trailer" if edit else "Assembly cart"], invalid)
+    field(778, 174, 410, 40, ["Carrier"])
+    text_at(296, 231, "Name already in use." if invalid else "Unique across all solutions.",
+            12, red if invalid else muted)
+    text_at(296, 261, "Type name *")
+    text_at(778, 261, "Install point · WKT *")
+    field(296, 278, 453, 40, ["trailer · Trailer" if edit else "cart · Four-leg cart"])
+    field(778, 278, 410, 40, ["POINT (0 0)"])
+    for x, y in [(1161, 194), (722, 298)]:
+        draw.line((x-6, y-3, x, y+3, x+6, y-3), fill=ink, width=2)
+    text_at(296, 350, "Perception · WKT (optional)")
+    rings = []
+    for x, y in [(-0.5, -0.4), (0.4, -0.4), (0.4, 0.3), (-0.5, 0.3)]:
+        rings.append([(x, y), (x+.1, y), (x+.1, y+.1), (x, y+.1), (x, y)])
+    lines = ["MULTIPOLYGON ("] + ["  (("+", ".join(f"{x:.1f} {y:.1f}" for x, y in ring)+"))"+(
+        "," if i < 3 else ")") for i, ring in enumerate(rings)]
+    if invalid:
+        lines[-1] = "  ((-0.5 0.3, -0.4 0.3, -0.4 0.4)))"
+    field(296, 368, 453, 112, [] if edit else lines, invalid)
+    if invalid:
+        text_at(296, 498, "Ring 4 must end at its starting point.", 12, red)
+    text_at(296, 522, "Footprint · WKT *")
+    field(296, 540, 453, 58, ["POLYGON((-0.435 0.385,-0.435 -0.385,-1.435 -0.385,",
+                              "-1.435 0.385,-0.435 0.385))"] if edit else
+          ["POLYGON ((-0.6 -0.5, 0.6 -0.5, 0.6 0.5,", "                   -0.6 0.5, -0.6 -0.5))"])
+    text_at(296, 626, "Kinematics · JSON (optional)")
+    if edit:
+        text_at(625, 626, "Insert template", 13, muted)
+    field(296, 644, 453, 115, ['{', '  "model": "1dof_uncontraint_trailer",',
+            '  "pivotal_point": "POINT(-0.315 0.0)",',
+            '  "rear_wheel_center": "POINT(-1.254 0.0)"', '}'] if edit else [])
+    text_at(778, 350, "Live preview · Local coordinates (m)")
+    draw.rectangle((778, 368, 1188, 759), fill="white")
+    cx, cy, scale = (1141, 519, 220) if edit else (983, 519, 240)
+    for i in range(-7, 5):
+        if 800 < cx+48*i < 1166:
+            draw.line((cx+48*i, 380, cx+48*i, 660), fill="#e0e0e0")
+        if 376 < cy+48*i < 660:
+            draw.line((802, cy+48*i, 1164, cy+48*i), fill="#e0e0e0")
+    box = (825, 434, 1045, 604) if edit else (839, 399, 1127, 639)
+    draw.rectangle(box, fill="#edf5ff", outline=blue, width=2)
+    draw.line((802, cy, 1164, cy), fill="#8d8d8d")
+    draw.line((cx, 380, cx, 660), fill="#8d8d8d")
+    draw.ellipse((cx-7, cy-7, cx+7, cy+7), outline="#8a3ffc", width=3)
+    draw.ellipse((cx-2, cy-2, cx+2, cy+2), fill=ink)
+    text_at(1152, cy-14, "+X", 12, muted)
+    text_at(cx+8, 389, "+Y", 12, muted)
+    if not invalid and not edit:
+        for ring in rings:
+            draw.polygon([(round(cx+x*scale), round(cy-y*scale)) for x, y in ring], fill=teal)
+    text_at(800, 686, "■  Footprint", 13, blue)
+    text_at(909, 686, "■  Perception", 13, teal)
+    text_at(1031, 686, "●  Install point", 13, "#8a3ffc")
+    text_at(800, 725, "Width 1.00 m · Height 0.77 m" if edit else "Width 1.20 m · Height 1.00 m", 13, muted)
+    text_at(296, 777, "Only the inner JSON object. Trailers need kinematics before use." if edit else
+            "Enter a JSON object for reference. Only trailers use kinematics on the robot.", 12, muted)
+    text_at(296, 807, "Changes apply to 2 linked points on future tasks." if edit else
+            "Saving updates the shared library only.", 13, muted)
+    for x, title, fill in [(268, "Cancel", "#393939"),
+                           (742, "Save changes" if edit else "Save object", "#c6c6c6" if invalid else blue)]:
+        draw.rectangle((x, 832, x+473, 892), fill=fill)
+        text_at(x+26, 861, title, 16, muted if invalid and x == 742 else "white")
 
 
 def page_robot_navigation():
-    for i, state in enumerate(("off", "hover", "loop", "stopping", "unconfirmed", "random", "live"), 1):
-        draw_robot_visualization_page(f"{i:02d}_{state}.png", "AGV-01", "192.168.1.101", 22,
-                                      "M000000000001", "Direct", "CONNECTED", navigation=state)
+    states = ("off", "hover", "loop", "stopping", "unconfirmed", "random", "live",
+              "binding", "retry", "failed", "applying", "completed", "background",
+              "dock", "lift", "unlift", "undock", "charge", "depart")
+    for group in (states, LIBRARY_STATES):
+        for i, state in enumerate(group, 1):
+            draw_robot_visualization_page(f"{i:02d}_{state}.png", "AGV-01", "192.168.1.101", 22,
+                                          "M000000000001", "Direct", "CONNECTED", navigation=state)
 
 
 def page_robot_visualization_direct_connected():
-    draw_robot_visualization_page(
+    img = draw_robot_visualization_page(
         "01_direct_connected.png", "AGV-01", "192.168.1.101", 22,
         "M000000000001", "Direct", "CONNECTED"
     )
+    page_robot_imagery(img)
 
 
 def page_robot_visualization_tunnel_connected():

@@ -2,7 +2,11 @@ import { createServer } from 'node:net';
 import type { VrsGrpc } from './vrs.js';
 import WebSocket from 'ws';
 import { digest, NavigationError } from '../services/navigation/points.js';
-import type { LiveView, Pose } from '../services/navigation/types.js';
+import type { LiveView, ReceivedPose } from '../services/navigation/types.js';
+
+export function deviceLockPort(identity: string) {
+  return 20000 + (parseInt(digest(identity).slice(0, 8), 16) % 12000);
+}
 
 // Hold the workstation lock across all legs and replacements. The server has no
 // protocol and never accepts commands. A collision safely refuses the task.
@@ -33,7 +37,7 @@ export class LiveMonitor {
     );
   }
 
-  wait(vrs: VrsGrpc) {
+  wait(vrs: VrsGrpc, monitorUrl = this.view.webSocketUrl) {
     return (this.ready ??= new Promise<void>((resolve, reject) => {
       let started = false;
       this.abort = () => reject(new NavigationError(409, 'PAGE_CLOSED'));
@@ -55,7 +59,7 @@ export class LiveMonitor {
       };
       arm();
       this.lock.on('error', () => fail('DEVICE_BUSY'));
-      const port = 20000 + (parseInt(digest(this.view.identity).slice(0, 8), 16) % 12000);
+      const port = deviceLockPort(this.view.identity);
       this.lock.listen({ host: '127.0.0.1', port, exclusive: true }, () => {
         if (this.closed) return this.lock.close();
         let socket: WebSocket;
@@ -64,7 +68,7 @@ export class LiveMonitor {
             this.localizedAt = Date.now();
             arm();
           }, fail);
-          socket = this.socket = new WebSocket(this.view.webSocketUrl, { maxPayload: 65536, perMessageDeflate: false });
+          socket = this.socket = new WebSocket(monitorUrl, { maxPayload: 65536, perMessageDeflate: false });
         } catch {
           return fail('LOCALIZATION_LOST');
         }
@@ -90,7 +94,7 @@ export class LiveMonitor {
     }));
   }
 
-  verify(pose: Pose) {
+  verify(pose: ReceivedPose) {
     const sample = this.last;
     if (!this.fresh || !sample || Math.hypot(sample.x - pose.x, sample.y - pose.y) > 0.25)
       throw new NavigationError(503, 'POSE_MISMATCH');

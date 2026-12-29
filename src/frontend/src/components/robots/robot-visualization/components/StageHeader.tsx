@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { SidePanelOpen } from "@carbon/icons-react";
 import type { NavigationPanelModel } from "../hooks/useNavigationControl";
-import { taskSummary } from "./NavigationControlPanel";
+import { taskSummary, retryLabel } from "./NavigationControlPanel";
 
 interface Props {
   navigation: NavigationPanelModel;
@@ -53,16 +53,28 @@ export function StageHeader({
   }, []);
 
   const { status, control, submitting } = navigation;
-  if (submitting || (status && status.state !== "Idle" && (navigation.enabled || control.active))) {
+  if (
+    submitting ||
+    (status && status.state !== "Idle" && (navigation.enabled || control.active || status.state === "Failed"))
+  ) {
+    const failure = status?.failures?.[status.failures.length - 1];
     const unconfirmed = status?.state === "Unconfirmed";
     return (
-      <div className={`stage-header nav-stage${unconfirmed ? " nav-risk" : ""}`}>
+      <div className={`stage-header nav-stage${unconfirmed || status?.state === "Failed" ? " nav-risk" : ""}`}>
         <span>
           {unconfirmed
             ? `${robotName} / Stop unconfirmed`
             : submitting && !control.active
               ? "Starting"
               : `${status?.state} / ${status && taskSummary(status)}`}
+          {status && control.active && !navigation.ready && <small> · Checking status</small>}
+          {status && control.active && !navigation.enabled && <small> · Background</small>}
+          {status && ["Failed", "Retrying"].includes(status.state) && (
+            <>
+              <br />
+              {retryLabel(status, Date.now())} · {failure ? failure.message : status.reason}
+            </>
+          )}
         </span>
         {showInspectorAction && (
           <button type="button" className="stage-action" onClick={onOpenInspector}>

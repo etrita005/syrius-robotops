@@ -1,6 +1,6 @@
 import { NavigationError } from '../services/navigation/points.js';
 import { Client, credentials, status, type ClientReadableStream, type ServiceError } from '@grpc/grpc-js';
-import type { DeviceEvent, Pose } from '../services/navigation/types.js';
+import type { Action, DeviceEvent, Pose, ReceivedPose } from '../services/navigation/types.js';
 
 type Observation = Exclude<DeviceEvent, { type: 'disconnect' }>;
 type CancelResult = 'ACCEPTED' | 'REJECTED' | 'UNKNOWN';
@@ -10,14 +10,17 @@ type CancelResult = 'ACCEPTED' | 'REJECTED' | 'UNKNOWN';
 export interface VrsProfile {
   port: number;
   paths: Record<'subscribe' | 'send' | 'cancel' | 'get', string>;
+  storage?(payload: string): Buffer;
+  storageResult?(data: Buffer): { successful: boolean; reason: string };
   subscribe(device: string, topic: string): Buffer;
   flag(data: Buffer, expected: string): boolean;
   pose(data: Buffer): Pose;
+  auxiliary?(id: string, action: Action): Buffer;
   navigate(input: { behaviorId: string; behaviorName: string; parameters: { REFERENCE_ROUTE: string } }): Buffer;
   cancel(behaviorId: string): Buffer;
   cancellation(data: Buffer): { behaviorId: string; status: CancelResult };
   get(): Buffer;
-  observe(data: Buffer): Observation | null;
+  observe(data: Buffer, expectedName?: string): Observation | null;
 }
 
 const bytes = (data: Buffer) => data;
@@ -98,7 +101,7 @@ export class VrsGrpc {
     };
   }
 
-  async pose(): Promise<Pose> {
+  async pose(): Promise<ReceivedPose> {
     const request = this.profile.subscribe('SlamRobotDevice', '/localization/current_pose');
     const stream = this.client.makeServerStreamRequest(this.profile.paths.subscribe, bytes, bytes, request, {
       // The robot publishes current_pose at most once every five seconds.
@@ -106,17 +109,18 @@ export class VrsGrpc {
     });
     this.streams.add(stream);
     try {
-      return await new Promise<Pose>((resolve, reject) => {
+      return await new Promise<ReceivedPose>((resolve, reject) => {
         const invalid = () => reject(new Error('INVALID_POSE'));
         stream
           .on('error', invalid)
           .once('end', invalid)
-          .once('data', (data: Buffer) => {
+          .on('data', (data: Buffer) => {
             try {
+              const receivedAt = performance.now();
               const pose = this.profile.pose(data);
               if (![pose.x, pose.y, pose.timestamp, pose.yaw ?? 0].every(Number.isFinite) || pose.timestamp <= 0)
                 return invalid();
-              resolve(pose);
+              resolve({ ...pose, receivedAt });
             } catch {
               invalid();
             }
@@ -136,6 +140,16 @@ export class VrsGrpc {
       throw new Error('BEHAVIOR_UNKNOWN');
     }
     return event;
+  }
+
+  async setCarrier(payload: string) {
+    if (!this.profile.storage || !this.profile.storageResult) throw Error('UNSUPPORTED_DEVICE');
+    return this.profile.storageResult(
+      await this.unary(
+        '/ai.fg.vrs.parameter.VirtualRobotParameterService/SetDeviceParameters',
+        this.profile.storage(payload),
+      ),
+    );
   }
 
   async active() {
@@ -166,18 +180,21 @@ export class VrsGrpc {
     return 'UNKNOWN';
   }
 
-  async send(behaviorId: string, route: string): Promise<void> {
-    if (!behaviorId || !route.trim()) throw new Error('INVALID_NAVIGATION_REQUEST');
-    const request = this.profile.navigate({
-      behaviorId,
-      behaviorName: 'navigate_to_pose',
-      parameters: { REFERENCE_ROUTE: route },
-    });
+  async send(behaviorId: string, route: string, action?: Action): Promise<void> {
+    if (!behaviorId || (!action && !route.trim()) || (action && !this.profile.auxiliary))
+      throw new Error('INVALID_NAVIGATION_REQUEST');
+    const request = action
+      ? this.profile.auxiliary!(behaviorId, action)
+      : this.profile.navigate({
+          behaviorId,
+          behaviorName: 'navigate_to_pose',
+          parameters: { REFERENCE_ROUTE: route },
+        });
     const stream = this.client.makeServerStreamRequest(this.profile.paths.send, bytes, bytes, request);
     this.streams.add(stream);
     return new Promise<void>((resolve, reject) => {
       // A first-response timeout must not impose a deadline on the whole journey.
-      const timer = setTimeout(() => reject(new Error('SEND_UNCONFIRMED')), this.timeout);
+      const timer = setTimeout(() => reject(new Error('SEND_UNCONFIRMED')), action ? 60000 : this.timeout);
       let received = false;
       const disconnected = (error?: ServiceError) => {
         if (!this.streams.delete(stream)) return;
@@ -198,7 +215,7 @@ export class VrsGrpc {
           received = true;
           let event;
           try {
-            event = this.profile.observe(data);
+            event = this.profile.observe(data, action?.kind ?? 'navigate_to_pose');
           } catch {
             return disconnected();
           }

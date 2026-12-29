@@ -278,18 +278,20 @@ test("TC-E2E-NAV-009: keep point, robot and marker aligned under all camera tran
       await nav.label("A").click({ trial: true });
     };
     await aligned();
-    const before = await center(nav.label("A"));
+    // Measure the positioned box independently of the name button's font metrics.
+    const labelBox = nav.id("map-label-M2:A");
+    const before = await center(labelBox);
     const mid = await center(canvas);
     await page.mouse.move(mid.x, mid.y);
     await page.mouse.down();
     await page.mouse.move(mid.x + 48, mid.y - 60, { steps: 4 });
     await page.mouse.up();
     await aligned();
-    const panned = await center(nav.label("A"));
+    const panned = await center(labelBox);
     expect(Math.hypot(before.x - panned.x, before.y - panned.y)).toBeGreaterThan(30);
     await nav.check("B").check();
     await aligned();
-    expect(await center(nav.label("A"))).toEqual(panned);
+    expect(await center(labelBox)).toEqual(panned);
     for (const tool of ["Zoom in", "Zoom out", "Rotate left", "Rotate right", "Fit", "Robot", "Follow"]) {
       await nav.tool(tool).click();
       await aligned();
@@ -445,7 +447,7 @@ test("TC-E2E-NAV-012: preserve other layers and include visible names in screens
   await expect.poll(async () => (await nav.status()).state).toBe("Stopped");
 });
 
-test("TC-E2E-NAV-013: stop on disconnect or context change without resuming", async ({
+test("TC-E2E-NAV-013: retain the same task across disconnect and context changes", async ({
   nav,
   page,
   request,
@@ -485,12 +487,27 @@ test("TC-E2E-NAV-013: stop on disconnect or context change without resuming", as
           }
           await expect.poll(() => nav.sockets.indexOf(nav.socket)).toBeGreaterThan(nav.sockets.indexOf(socket));
           await nav.connected();
+          expect(await nav.status()).toMatchObject({ state: "Running", taskId: old.taskId });
+          expect((await nav.calls()).filter((c) => c.type === "cancel")).toHaveLength(0);
+          if (action === "switch") {
+            await expect(nav.id("stage-stop")).toBeDisabled();
+            await page.getByRole("button", { name: "Switch solution" }).click();
+            await page
+              .getByRole("dialog", { name: "Switch Solution" })
+              .getByText("Navigation E2E", { exact: true })
+              .click();
+            await nav.rv(`button-${nav.robot}`).click();
+            await nav.connected();
+          }
+          await expect(nav.id("toggle")).toHaveAttribute("aria-checked", "false");
+          await expect(nav.id("stage-stop")).toBeEnabled();
+          expect(nav.count("revoke")).toBe(0);
+          await nav.id("stage-stop").click();
           await expect.poll(async () => (await nav.status()).state).toBe("Stopped");
           const calls = await nav.calls();
-          expect(calls.find((c) => c.type === "cancel")?.behaviorId).toBe(
+          expect(calls.filter((c) => c.type === "cancel").map((c) => c.behaviorId)).toEqual([
             calls.find((c) => c.type === "send")!.behaviorId,
-          );
-          await expect(nav.id("toggle")).toHaveAttribute("aria-checked", "false");
+          ]);
           await nav.id("toggle").click();
           await expect(nav.row("A")).toBeVisible();
           expect(await page.evaluate((data) => (window as any).lateStatus(data), JSON.stringify(old))).toBeGreaterThan(
@@ -606,6 +623,7 @@ test("TC-E2E-NAV-016: continuous loop, progress and terminal failure are indepen
     await nav.id("rounds").fill(value);
     await expect(nav.id("start")).toBeDisabled();
   }
+  await nav.id("retries").fill("0");
   await nav.id("rounds").fill("1");
   await page.getByRole("button", { name: "Increase rounds" }).click();
   await expect(nav.id("rounds")).toHaveValue("2");
@@ -673,7 +691,10 @@ test("TC-E2E-NAV-017: selecting a clustered name never submits and Stop discards
   expect(await nav.targets()).toEqual(["A"]);
 });
 
-test("TC-E2E-NAV-018: live motion requires an explicit check for each submitted draft", async ({ nav, page }, info) => {
+test("TC-E2E-NAV-018: live motion requires a registered session and a manual start only", async ({
+  nav,
+  page,
+}, info) => {
   nav.sketchId = "floor-1";
   let visual = "";
   let status: Record<string, unknown> = {};
@@ -690,7 +711,8 @@ test("TC-E2E-NAV-018: live motion requires an explicit check for each submitted 
   });
   await page.route(/\/navigation\/tasks$/, async (route) => {
     const body = route.request().postDataJSON();
-    expect(body).toMatchObject({ confirmLiveMotion: true, visualizationPageInstanceId: visual, pointIds: ["M2:B"] });
+    expect(body).not.toHaveProperty("confirmLiveMotion");
+    expect(body).toMatchObject({ retryCount: 3, visualizationPageInstanceId: visual, pointIds: ["M2:B"] });
     status = {
       ...status,
       state: "Running",
@@ -700,7 +722,7 @@ test("TC-E2E-NAV-018: live motion requires an explicit check for each submitted 
       mapRevision: "v7",
       canControl: true,
     };
-    await route.fulfill({ status: 202, json: { ...status, leaseToken: "test", controlEpoch: 1 } });
+    await route.fulfill({ status: 202, json: status });
   });
   await page.route(/\/navigation\/stop$/, async (route) => {
     expect(route.request().postDataJSON().taskId).toBe("owned");
@@ -709,20 +731,656 @@ test("TC-E2E-NAV-018: live motion requires an explicit check for each submitted 
   await nav.on();
   await nav.label("A").click();
   await expect(nav.id("panel")).toContainText("Live robot");
-  const confirm = nav.id("confirm-live");
-  await expect(nav.id("start")).toBeDisabled();
-  await confirm.check();
+  await expect(nav.id("confirm-live")).toHaveCount(0);
   await expect(nav.id("start")).toBeEnabled();
   await nav.row("B").click();
-  await expect(confirm).not.toBeChecked();
   await nav.noMotion();
-  await confirm.check();
-  await info.attach("live-confirmation", { body: await page.screenshot(), contentType: "image/png" });
+  await info.attach("live-start", { body: await page.screenshot(), contentType: "image/png" });
   await nav.id("start").click();
   await expect(nav.id("status")).toContainText("Running");
-  await expect(confirm).not.toBeChecked();
+  await expect(nav.id("confirm-live")).toHaveCount(0);
   await nav.id("cancel").click();
   await expect(nav.id("status")).toContainText("Stopped");
   expect(nav.count("tasks")).toBe(1);
   expect(await nav.targets()).toEqual([]);
+});
+
+test("TC-E2E-NAV-031: advance loop and random tasks while away and stop from the reopened page", async ({
+  nav,
+  page,
+}) => {
+  for (const mode of ["loop", "random"]) {
+    await nav.on();
+    await nav.id("mode-" + mode).click();
+    await nav.check("A").check();
+    await nav.check("B").check();
+    await nav.id("start").click();
+    await expect(nav.id("status")).toContainText("Running");
+    const old = await nav.status();
+    expect(old).toMatchObject({ mode, count: 2, index: 1 });
+    const count = nav.count("tasks");
+    await nav.rv("back").click();
+    await expect(nav.rv("page")).toHaveCount(0);
+    if (mode === "loop") await page.waitForTimeout(8500);
+    expect(await nav.status()).toMatchObject({ taskId: old.taskId, state: "Running", index: 1 });
+    await nav.simulate("result", { errorCode: 0 });
+    await expect
+      .poll(async () => {
+        const { state, index, reason } = await nav.status();
+        return { state, index, reason };
+      })
+      .toEqual({ state: "Running", index: 2, reason: null });
+    expect(await nav.targets()).toHaveLength(2);
+    const next = await nav.status();
+    expect(next).toMatchObject({ taskId: old.taskId, state: "Running", index: 2 });
+    await nav.rv(`button-${nav.robot}`).click();
+    await expect(page.locator(".nav-stage")).toContainText("Point 2 of 2");
+    await expect(page.locator(".nav-stage")).toContainText(next.target.name);
+    await expect(nav.id("stage-stop")).toBeEnabled();
+    expect(nav.count("tasks")).toBe(count);
+    expect(nav.count("heartbeat")).toBe(0);
+    expect(nav.count("revoke")).toBe(0);
+    if (mode === "loop") await nav.id("stage-stop").click();
+    else {
+      await nav.connected();
+      await nav.id("toggle").click();
+      await expect(nav.id("status")).toContainText("Running");
+      await nav.id("toggle").click();
+    }
+    await expect.poll(async () => (await nav.status()).state).toBe("Stopped");
+    expect((await nav.calls()).filter((c) => c.type === "cancel")).toHaveLength(1);
+    await nav.rv("back").click();
+  }
+});
+
+const retryable = { errorCode: 9000, message: "Timed out waiting for global CSpace" };
+const library = (page: import("@playwright/test").Page) => page.getByTestId("site-objects");
+const arrival = (page: import("@playwright/test").Page, point: string) =>
+  page.getByLabel("On arrival at " + point, { exact: true });
+
+test("TC-E2E-NAV-019: bound retries and preserve the final failure", async ({ nav, page }) => {
+  await nav.on();
+  await nav.row("A").click();
+  const retries = nav.id("retries");
+  await expect(retries).toHaveValue("3");
+  for (const invalid of ["", "-1", "0.5", "11"]) {
+    await retries.fill(invalid);
+    await expect(nav.id("start")).toBeDisabled();
+  }
+  for (const valid of ["10", "0", "3"]) {
+    await retries.fill(valid);
+    await expect(nav.id("start")).toBeEnabled();
+  }
+  await nav.id("start").click();
+  for (let i = 1; i <= 4; i++) {
+    await expect.poll(async () => (await nav.targets()).length).toBe(i);
+    await nav.simulate("result", { ...retryable, message: "cannot found path, route index: " + i });
+    if (i < 4) await expect(nav.id("status")).toContainText(`Retry ${i} of 3`);
+  }
+  await expect(nav.id("status")).toContainText("Attempt 4 of 4");
+  await expect(page.locator(".nav-stage")).toContainText("route index: 4");
+  await nav.id("status").locator("summary").click();
+  await expect(nav.id("status").locator("details")).toContainText("route index: 1");
+  expect(await nav.targets()).toEqual(["A", "A", "A", "A"]);
+});
+
+test("TC-E2E-NAV-020: each loop visit has its own retry budget and arrival action", async ({ nav, page }) => {
+  await nav.on();
+  await arrival(page, "B").selectOption("builtin:bbc");
+  await nav.id("mode-loop").click();
+  await nav.id("rounds").fill("2");
+  await nav.id("panel").getByText("Select all", { exact: true }).click();
+  await nav.id("start").click();
+  await nav.id("retries").fill("0");
+  const order = "ABBCABBBB";
+  for (let i = 0; i < order.length; i++) {
+    await expect.poll(async () => (await nav.targets()).length).toBe(i + 1);
+    await nav.simulate("result", i === 1 || i >= 5 ? retryable : { errorCode: 0 });
+  }
+  await expect(nav.id("status")).toContainText("Round 2 of 2");
+  await expect(nav.id("status")).toContainText("Failed");
+  expect(await nav.targets()).toEqual([...order]);
+  expect((await nav.calls()).filter((c) => c.type === "setCarrier")).toHaveLength(1);
+});
+
+test("TC-E2E-NAV-021: random retries keep order and Stop cancels the timer", async ({ nav }) => {
+  await nav.on();
+  await nav.id("mode-random").click();
+  await nav.id("panel").getByText("Select all", { exact: true }).click();
+  await nav.id("start").click();
+  await expect.poll(() => nav.targets()).toEqual(["C"]);
+  await nav.simulate("result", { errorCode: 0 });
+  await expect.poll(() => nav.targets()).toEqual(["C", "A"]);
+  await nav.simulate("result", retryable);
+  await expect.poll(() => nav.targets()).toEqual(["C", "A", "A"]);
+  await nav.simulate("result", { errorCode: 0 });
+  await expect.poll(() => nav.targets()).toEqual(["C", "A", "A", "B"]);
+  await nav.simulate("result", retryable);
+  await expect(nav.id("status")).toContainText("Retrying");
+  await nav.id("stage-stop").click();
+  await expect(nav.id("status")).toContainText("Stopped");
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  expect(await nav.targets()).toHaveLength(4);
+});
+
+test("TC-E2E-NAV-022: failed prechecks and redacted errors never restart", async ({ nav }) => {
+  await nav.on();
+  await nav.run();
+  await nav.simulate("result", { errorCode: 9000, message: "ASSISTED_TELEOPS_ACTIVE" });
+  await expect(nav.id("status")).toContainText("Assisted teleoperation is active");
+  await nav.id("start").click();
+  await expect.poll(() => nav.targets()).toHaveLength(2);
+  await nav.simulate("result", { errorCode: 9000, message: "<script>token=private</script>" });
+  await expect(nav.id("status")).toContainText("Device did not provide");
+  await expect(nav.id("status")).not.toContainText("private");
+  await expect(nav.id("status")).toContainText("Failed");
+});
+
+test("TC-E2E-NAV-023: independent arrow panel, keyboard, filters and responsive sheet", async ({ nav, page }, info) => {
+  await nav.open();
+  const panel = library(page),
+    toggle = panel.getByRole("button", { name: "Carriers & facilities" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.press("Enter");
+  await expect(panel.getByRole("switch")).toHaveCount(0);
+  await expect(panel.getByRole("img", { name: "Built-in" })).toHaveCount(9);
+  const builtins = panel.locator(".object-row").filter({ has: page.getByRole("img", { name: "Built-in" }) });
+  await expect(builtins.getByRole("button", { name: /^View details for / })).toHaveCount(9);
+  await expect(builtins.getByRole("button", { name: /^Delete / })).toHaveCount(0);
+  await expect(builtins.getByRole("button", { name: /^Edit / })).toHaveCount(0);
+  await panel.locator('.object-select[title="bbc"]').click();
+  const view = panel.getByRole("button", { name: "View details for cart", exact: true });
+  await view.press("Enter");
+  const details = page.getByRole("dialog", { name: "Object details" });
+  await expect(details).toContainText("Carrier · Built-in");
+  await expect(details.locator("dt")).toHaveText([
+    "Perception · WKT",
+    "Footprint · WKT",
+    "Type name",
+    "Install point · WKT",
+    "Kinematics · JSON",
+  ]);
+  await expect(details.locator("dd").nth(0)).toContainText("MULTIPOLYGON");
+  await expect(details.locator("dd").nth(1)).toContainText("POLYGON");
+  await expect(details.locator("dd").nth(2)).toHaveText("cart");
+  await expect(details.locator("dd").nth(3)).toHaveText("POINT(0.0 0.0)");
+  await expect(details.locator("dd").nth(4)).toHaveText("Not provided");
+  await expect(details.locator("[data-layer=install-point]")).toHaveCount(1);
+  await expect(details.locator("[data-layer=perception]")).toHaveCount(4);
+  await expect(details.locator("[data-layer=footprint]")).toHaveCount(1);
+  await expect(details.locator("input, textarea, select, button[type=submit]")).toHaveCount(0);
+  await details.screenshot({ path: info.outputPath("builtin-details.png") });
+  await page.keyboard.press("Escape");
+  await expect(view).toBeFocused();
+  await expect(panel.locator('.object-select[title="bbc"]')).toHaveAttribute("aria-pressed", "true");
+  await panel.getByRole("button", { name: "View details for Empty" }).click();
+  await expect(details.locator("dd")).toHaveText(["Not provided", "Not provided", "Not provided"]);
+  await expect(details).toContainText("No geometry provided");
+  await details.getByRole("button", { name: "Done" }).click();
+  for (const kind of ["charger", "carrier", "gate", "elevator", "other"]) {
+    await panel.getByLabel("Filter objects").selectOption(kind);
+    await expect(panel.getByRole("img", { name: "Built-in" })).toHaveCount(
+      kind === "charger" ? 1 : kind === "carrier" ? 8 : 0,
+    );
+  }
+  expect(nav.count("points")).toBe(0);
+  await toggle.press("Space");
+  await nav.id("toggle").click();
+  await toggle.click();
+  await expect(nav.row("A")).toBeVisible();
+  await nav.noMotion();
+  await page.setViewportSize({ width: 320, height: 800 });
+  await nav.rv("panels").click();
+  await page.getByRole("button", { name: /Inspector/ }).click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await panel.getByLabel("Filter objects").selectOption("charger");
+  await panel.getByRole("button", { name: "View details for charger" }).click();
+  await expect(details.locator("[data-layer=perception]")).toHaveCount(1);
+  await expect(details.locator("dd").nth(0)).toContainText("LINESTRING");
+  await expect(details.locator("dd").nth(1)).toHaveText("Not provided");
+  expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await details.getByRole("button", { name: "Done" }).click();
+  await panel.getByText("Add object").click();
+  const add = page.getByRole("dialog", { name: "Add object" });
+  await add.getByLabel("Type", { exact: true }).selectOption("carrier");
+  await add.getByLabel("Type name").selectOption("trailer");
+  await add.getByText("Insert template").click();
+  await expect(add.getByRole("alert")).toContainText("Pivotal X");
+  expect(await add.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await add.getByText("Cancel").click();
+  await nav.noMotion();
+  expect((await nav.calls()).some((c) => c.type === "setCarrier")).toBe(false);
+});
+
+test("TC-E2E-NAV-024: require unique names and a type, preserve optional fields", async ({ nav, page }) => {
+  await nav.open();
+  const panel = library(page);
+  await panel.getByText("Carriers & facilities").click();
+  await panel.getByText("Add object").click();
+  const dialog = page.getByRole("dialog", { name: "Add object" });
+  const save = dialog.getByText("Save object");
+  const checkAlignment = async () => {
+    const nameBox = (await dialog.getByLabel("Name").boundingBox())!;
+    const typeBox = (await dialog.getByLabel("Type").boundingBox())!;
+    expect(typeBox.y).toBe(nameBox.y);
+    expect(typeBox.height).toBe(nameBox.height);
+  };
+  await expect(save).toBeDisabled();
+  await checkAlignment();
+  await dialog.getByLabel("Name").fill(" eMpTy ");
+  await dialog.getByLabel("Type").selectOption("gate");
+  await expect(dialog.getByRole("alert")).toContainText("already in use");
+  await checkAlignment();
+  await expect(save).toBeDisabled();
+  const name = "Gate-" + randomUUID();
+  await dialog.getByLabel("Name").fill(name);
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(panel.locator(".object-rows")).toContainText(name);
+  await nav.noMotion();
+});
+
+test("TC-E2E-NAV-025: render independent WKT layers and invalidate an open ring", async ({ nav, page }, info) => {
+  await nav.open();
+  await library(page).getByText("Carriers & facilities").click();
+  await library(page).getByText("Add object").click();
+  const dialog = page.getByRole("dialog", { name: "Add object" });
+  const name = "Assembly-" + randomUUID();
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByLabel("Type").selectOption("carrier");
+  const wkt =
+    "MULTIPOLYGON (((-0.5 -0.4,-0.4 -0.4,-0.4 -0.3,-0.5 -0.3,-0.5 -0.4)),((0.4 -0.4,0.5 -0.4,0.5 -0.3,0.4 -0.3,0.4 -0.4)),((0.4 0.3,0.5 0.3,0.5 0.4,0.4 0.4,0.4 0.3)),((-0.5 0.3,-0.4 0.3,-0.4 0.4,-0.5 0.4,-0.5 0.3)))";
+  await dialog.getByLabel("Footprint").fill("POLYGON ((-0.6 -0.5,0.6 -0.5,0.6 0.5,-0.6 0.5,-0.6 -0.5))");
+  await dialog.getByLabel("Perception").fill(wkt);
+  await dialog.getByLabel("Type name").selectOption("cart");
+  await dialog.getByLabel("Install point").fill("POINT (0 0)");
+  await expect(dialog.locator("[data-layer=install-point]")).toHaveCount(1);
+  await expect(dialog.getByLabel("Kinematics")).toHaveValue("");
+  await expect(dialog.locator("[data-layer=perception]")).toHaveCount(4);
+  await expect(dialog).toContainText("Width 1.20 m · Height 1.00 m");
+  await info.attach("object-preview", { body: await page.screenshot(), contentType: "image/png" });
+  await dialog.screenshot({ path: info.outputPath("add-object.png") });
+  await dialog.getByLabel("Perception").fill(wkt.replace("0.3)))", "0.2)))"));
+  await expect(dialog.getByRole("alert")).toContainText("Ring 4");
+  await expect(dialog.locator("[data-layer=perception]")).toHaveCount(0);
+  await expect(dialog.locator("[data-layer=footprint]")).toHaveCount(1);
+  await expect(dialog.getByText("Save object")).toBeDisabled();
+  await dialog.getByLabel("Perception").fill(wkt);
+  await dialog.getByText("Save object").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(library(page).getByText("Set carrier", { exact: true })).toBeEnabled();
+  const view = library(page).getByRole("button", { name: "View details for " + name });
+  await view.click();
+  const details = page.getByRole("dialog", { name: "Object details" });
+  await expect(details).toContainText("Carrier · Custom");
+  await expect(details.locator("dd").first()).toHaveText(wkt);
+  await expect(details.locator("[data-layer=footprint]")).toHaveCount(1);
+  await details.getByRole("button", { name: "Done" }).click();
+  await nav.noMotion();
+});
+
+test("TC-E2E-NAV-026: built-in and linked objects survive deletion attempts", async ({ nav, page }, info) => {
+  await nav.on();
+  const panel = library(page);
+  await panel.getByText("Carriers & facilities").click();
+  await panel.locator(".object-rows button").filter({ hasText: "Empty" }).click();
+  await expect(panel.getByRole("button", { name: "Delete Empty" })).toHaveCount(0);
+  await panel.getByText("Add object").click();
+  const dialog = page.getByRole("dialog", { name: "Add object" });
+  const name = "Lift-" + randomUUID();
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByLabel("Type").selectOption("elevator");
+  await dialog.getByText("Save object").click();
+  await arrival(page, "A").selectOption({ label: name + " · elevator" });
+  const del = panel.getByRole("button", { name: "Delete " + name });
+  await expect(
+    panel.locator(".object-row").filter({ hasText: name }).getByRole("img", { name: "Custom" }),
+  ).toBeVisible();
+  await expect(del).toBeDisabled();
+  await arrival(page, "A").selectOption("");
+  await expect(del).toBeEnabled();
+  await panel.locator('.object-select[title="cart"]').click();
+  await del.scrollIntoViewIfNeeded();
+  await panel.locator(".object-rows").screenshot({ path: info.outputPath("object-rows.png") });
+  await del.click();
+  await expect(panel.getByRole("alert")).toContainText(name);
+  await panel.getByText("Cancel", { exact: true }).click();
+  await expect(panel.locator('.object-select[title="cart"]')).toHaveAttribute("aria-pressed", "true");
+  await del.click();
+  await panel.getByText("Delete object", { exact: true }).click();
+  await expect(panel).not.toContainText(name);
+  await nav.noMotion();
+});
+
+test("TC-E2E-NAV-027: manual set and clear report acceptance separately", async ({ nav, page }) => {
+  await nav.open();
+  const panel = library(page);
+  await panel.getByText("Carriers & facilities").click();
+  await panel.locator(".object-rows button").filter({ hasText: "charger" }).click();
+  await expect(panel.getByText("Set carrier", { exact: true })).toBeDisabled();
+  await panel.locator(".object-rows button").filter({ hasText: "bbc" }).click();
+  await panel.getByText("Set carrier", { exact: true }).click();
+  await expect(panel).toContainText("Set bbc · accepted");
+  await panel.getByText("Clear carrier", { exact: true }).click();
+  await expect(panel).toContainText("Clear carrier · accepted");
+  await expect(panel).toContainText("Observed shape · Unknown");
+  const writes = (await nav.calls()).filter((c) => c.type === "setCarrier");
+  expect(writes.map((c) => JSON.parse(c.payload!).type)).toEqual(["cubic", "empty"]);
+  expect(nav.count("points")).toBe(0);
+});
+
+test("TC-E2E-NAV-028: changing a binding does not select, navigate or write", async ({ nav, page }) => {
+  await nav.on();
+  await nav.row("B").click();
+  const a = arrival(page, "A");
+  for (const id of ["builtin:charger", "builtin:empty", "builtin:trailer", ""]) {
+    await a.selectOption(id);
+    await expect(a).toHaveValue(id);
+    await expect(a).toBeEnabled();
+    await nav.id("refresh").click();
+    await expect(a).toBeEnabled();
+    await expect(a).toHaveValue(id);
+  }
+  await expect(nav.row("B")).toHaveAttribute("aria-pressed", "true");
+  await expect(nav.check("A")).not.toBeChecked();
+  await nav.noMotion();
+  expect((await nav.calls()).some((c) => c.type === "setCarrier")).toBe(false);
+});
+
+test("TC-E2E-NAV-029: apply on arrival only and clear after the final point", async ({ nav, page }) => {
+  await nav.on();
+  for (const [point, id] of [
+    ["A", "bbc"],
+    ["C", "empty"],
+  ]) {
+    await arrival(page, point).selectOption("builtin:" + id);
+    await expect(arrival(page, point)).toHaveValue("builtin:" + id);
+  }
+  await nav.id("panel").getByText("Select all", { exact: true }).click();
+  await nav.id("mode-loop").click();
+  await nav.id("start").click();
+  await expect.poll(() => nav.targets()).toEqual(["A"]);
+  await nav.simulate("result", retryable);
+  await expect.poll(() => nav.targets()).toEqual(["A", "A"]);
+  for (let length = 2; length <= 4; length++) {
+    await expect.poll(() => nav.targets()).toHaveLength(length);
+    await nav.simulate("result", { errorCode: 0 });
+  }
+  await expect(nav.id("status")).toContainText("Completed");
+  await expect(nav.id("status")).toContainText("Empty accepted");
+  const actions = (await nav.calls()).flatMap((c) =>
+    c.type === "send" ? [c.target!.name] : c.type === "setCarrier" ? [JSON.parse(c.payload!).name] : [],
+  );
+  expect(actions).toEqual(["A", "A", "bbc", "B", "C", "empty"]);
+});
+
+test("TC-E2E-NAV-030: rejected and uncertain writes do not repeat navigation", async ({ nav, page }) => {
+  await nav.on();
+  await arrival(page, "A").selectOption("builtin:lazada");
+  await nav.simulate("carrier", { outcome: "reject" });
+  await nav.run();
+  await arrival(page, "A").selectOption("builtin:empty");
+  await nav.simulate("result", { errorCode: 0 });
+  await expect(nav.id("status")).toContainText("Rejected by simulator");
+  expect(JSON.parse((await nav.calls()).find((c) => c.type === "setCarrier")!.payload!).name).toBe("lazada");
+  await nav.simulate("carrier", { outcome: "unknown" });
+  await nav.id("start").click();
+  await expect.poll(() => nav.targets()).toHaveLength(2);
+  await nav.simulate("result", { errorCode: 0 });
+  await expect(nav.id("status")).toContainText("unconfirmed");
+  await expect(nav.id("start")).toBeDisabled();
+  expect(await nav.targets()).toEqual(["A", "A"]);
+});
+
+test("TC-E2E-NAV-032: pick up a cart, retry only docking, then lower and detach", async ({ nav, page }) => {
+  await nav.on();
+  await arrival(page, "A").selectOption("builtin:cart");
+  await arrival(page, "B").selectOption("builtin:empty");
+  await nav.check("A").check();
+  await nav.check("B").check();
+  await nav.id("mode-loop").click();
+  await nav.id("start").click();
+  await expect.poll(() => nav.targets()).toEqual(["A"]);
+  await nav.simulate("result", { errorCode: 0 });
+  await expect(nav.id("status")).toContainText("Dock");
+  await nav.simulate("result", { errorCode: 5, message: "Failed to detect dock" });
+  await expect(nav.id("status")).toContainText("Retry 1 of 3");
+  await expect.poll(async () => (await nav.calls()).filter((c) => c.type === "action")).toHaveLength(2);
+  const attempts = (await nav.calls()).filter((c) => c.action?.kind === "dock_to_cage");
+  expect(attempts[1].action!.referenceRoute).toBe(attempts[0].action!.referenceRoute);
+  const dock = JSON.parse(attempts[0].action!.referenceRoute!).features;
+  expect(dock[0].geometry.coordinates).toEqual([
+    [0.25, -2.5],
+    [1.25, -2.5],
+  ]);
+  expect(dock.at(-1).properties.LocationYamlExporterGenID).toBe("A");
+  for (const phase of ["Dock", "Lift", "Navigate", "Unlift", "Undock"]) {
+    await expect.poll(async () => (await nav.status()).phase).toBe(phase);
+    await expect.poll(async () => (await nav.status()).state).toBe("Running");
+    await nav.simulate("result", { errorCode: 0 });
+  }
+  await expect(nav.id("status")).toContainText("Completed");
+  const sequence = (await nav.calls()).flatMap((c) =>
+    c.action
+      ? [c.action.direction ?? c.action.kind]
+      : c.type === "send"
+        ? [c.target!.name]
+        : c.type === "setCarrier"
+          ? [JSON.parse(c.payload!).name]
+          : [],
+  );
+  expect(sequence).toEqual([
+    "A",
+    "dock_to_cage",
+    "dock_to_cage",
+    "TOP",
+    "cart",
+    "B",
+    "BOTTOM",
+    "empty",
+    "undock_from_cage",
+  ]);
+});
+
+test("TC-E2E-NAV-033: dock to charge and verify departure before navigating", async ({ nav, page }) => {
+  await nav.on();
+  await arrival(page, "B").selectOption("builtin:charger");
+  await nav.check("B").check();
+  await nav.check("C").check();
+  await nav.id("mode-loop").click();
+  await nav.id("start").click();
+  await expect.poll(() => nav.targets()).toEqual(["B"]);
+  await nav.simulate("result", { errorCode: 0 });
+  await expect(nav.id("status")).toContainText("Dock to charge");
+  await nav.simulate("result", { errorCode: 0 });
+  await expect(nav.id("status")).toContainText("Undock from charge");
+  expect(await nav.targets()).toEqual(["B"]);
+  const calls = await nav.calls();
+  const navigation = JSON.parse(calls.find((c) => c.type === "send")!.route!).features;
+  const charge = calls.find((c) => c.action?.kind === "dock_to_charger")!.action!;
+  const dock = JSON.parse(charge.referenceRoute!).features;
+  expect(navigation[0].geometry.coordinates.at(-1)).toEqual([5, 4]);
+  expect(dock[0].geometry.coordinates).toEqual([
+    [5, 4],
+    [6, 4],
+  ]);
+  expect(dock.at(-1).properties.LocationYamlExporterGenID).toBe("B");
+  expect(calls.at(-1)!.action?.referenceRoute).toBeUndefined();
+  expect(6 - calls.filter((c) => c.type === "pose").at(-1)!.pose!.x).toBeCloseTo(0.84);
+  const beforeDepartureResult = calls.length;
+  await nav.simulate("result", { errorCode: 0 });
+  await expect.poll(() => nav.targets()).toEqual(["B", "C"]);
+  const afterDeparture = (await nav.calls()).slice(beforeDepartureResult);
+  expect(afterDeparture.map((call) => call.type)).toEqual(["result", "pose", "pose", "plan", "send"]);
+  expect(6 - afterDeparture[1].pose!.x).toBeCloseTo(1.94);
+  await nav.id("stage-stop").click();
+  await expect(nav.id("status")).toContainText("Stopped");
+  expect((await nav.calls()).filter((c) => c.type === "setCarrier")).toHaveLength(0);
+});
+
+test("TC-E2E-NAV-034: docking has three independent retries and keeps the last failure", async ({ nav, page }) => {
+  await nav.on();
+  await arrival(page, "A").selectOption("builtin:cart2");
+  await nav.id("retries").fill("0");
+  await nav.run();
+  await nav.simulate("result", { errorCode: 0 });
+  for (let i = 1; i <= 4; i++) {
+    await expect
+      .poll(async () => (await nav.calls()).filter((c) => c.type === "action"), { timeout: 8000 })
+      .toHaveLength(i);
+    await nav.simulate("result", { errorCode: 5, message: "Dock detection failure " + i });
+  }
+  await expect(nav.id("status")).toContainText("Failed");
+  await expect(nav.id("status")).toContainText("Dock detection failure 4");
+  await expect(nav.id("status")).toContainText("Attempt 4 of 4");
+  expect(await nav.targets()).toEqual(["A"]);
+  expect((await nav.calls()).some((c) => c.type === "setCarrier" || c.action?.kind === "lift")).toBe(false);
+});
+
+const trailerOutline = "POLYGON((-0.435 0.385,-0.435 -0.385,-1.435 -0.385,-1.435 0.385,-0.435 0.385))";
+const trailerModel = {
+  model: "1dof_uncontraint_trailer",
+  pivotal_point: "POINT(-0.315 0.0)",
+  rear_wheel_center: "POINT(-1.254 0.0)",
+};
+
+test("TC-E2E-NAV-035: conditional required fields, independent WKT and optional kinematics", async ({ nav, page }) => {
+  await nav.on();
+  const panel = library(page);
+  await panel.getByText("Carriers & facilities").click();
+  await panel.getByText("Add object").click();
+  const dialog = page.getByRole("dialog", { name: "Add object" });
+  const type = dialog.getByLabel("Type", { exact: true });
+  const subtype = dialog.getByLabel("Type name");
+  const install = dialog.getByLabel("Install point");
+  const footprint = dialog.getByLabel("Footprint");
+  const kinematics = dialog.getByLabel("Kinematics");
+  const save = dialog.getByText("Save object");
+  const name = "Trailer-" + randomUUID();
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await type.selectOption("carrier");
+  for (const control of [subtype, install, footprint]) await expect(control).toHaveAttribute("required", "");
+  await expect(dialog.getByLabel("Perception")).not.toHaveAttribute("required", "");
+  await expect(kinematics).not.toHaveAttribute("required", "");
+  await expect(save).toBeDisabled();
+  await type.selectOption("charger");
+  await expect(subtype).toHaveCount(0);
+  await expect(install).toHaveCount(0);
+  await expect(save).toBeEnabled();
+  await type.selectOption("carrier");
+  await footprint.fill("POINT (1 2)");
+  await expect(dialog.getByRole("alert")).toContainText("POLYGON");
+  await footprint.fill(trailerOutline);
+  await expect(save).toBeDisabled();
+  await install.fill("LINESTRING(0 0, 1 2)");
+  await expect(dialog.getByRole("alert")).toContainText("POINT");
+  await expect(dialog.locator("[data-layer=footprint]")).toHaveCount(1);
+  await install.fill("POINT (0 0)");
+  await expect(dialog.locator("[data-layer=install-point]")).toHaveCount(1);
+  await expect(save).toBeDisabled();
+  await subtype.selectOption("trailer");
+  await expect(save).toBeEnabled();
+  await install.clear();
+  await expect(save).toBeDisabled();
+  await install.fill("POINT (0 0)");
+  await footprint.clear();
+  await expect(save).toBeDisabled();
+  await footprint.fill(trailerOutline);
+  for (const input of ["[1]", '{"type":"trailer"}', JSON.stringify({ kinematics: trailerModel })]) {
+    await kinematics.fill(input);
+    await expect(dialog.getByRole("alert")).toContainText("inner JSON object");
+    await expect(save).toBeDisabled();
+  }
+  await kinematics.fill("broken");
+  await expect(dialog.getByRole("alert")).toContainText("valid JSON");
+  await kinematics.clear();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(panel.getByText("Set carrier", { exact: true })).toBeDisabled();
+  await arrival(page, "A").selectOption({ label: name + " · TRAILER KINEMATICS REQUIRED" });
+  await nav.row("A").click();
+  await expect(nav.id("start")).toBeDisabled();
+  await expect(page.locator("#navigation-start-hint")).toContainText("TRAILER KINEMATICS REQUIRED");
+  await nav.noMotion();
+});
+
+test("TC-E2E-NAV-036: edit a linked custom trailer, reuse the link and protect a running task", async ({
+  nav,
+  page,
+}, info) => {
+  await nav.on();
+  const panel = library(page);
+  await panel.getByText("Carriers & facilities").click();
+  await panel.getByText("Add object").click();
+  const add = page.getByRole("dialog", { name: "Add object" });
+  const name = "Bay-" + randomUUID(),
+    renamed = "T-" + randomUUID();
+  await add.getByLabel("Name", { exact: true }).fill(name);
+  await add.getByLabel("Type", { exact: true }).selectOption("carrier");
+  await add.getByLabel("Type name").selectOption("trailer");
+  await add.getByLabel("Install point").fill("POINT (0 0)");
+  await add.getByLabel("Footprint").fill(trailerOutline);
+  await add.getByText("Save object").click();
+  const link = arrival(page, "A");
+  await link.selectOption({ label: name + " · TRAILER KINEMATICS REQUIRED" });
+  await expect(link).toHaveValue(/^[0-9a-f-]{36}$/);
+  const id = await link.inputValue();
+  await nav.row("A").click();
+  const pencil = panel.getByRole("button", { name: "Edit " + name });
+  const edit = page.getByRole("dialog", { name: "Edit object" });
+  const save = edit.getByText("Save changes");
+  await pencil.click();
+  await expect(edit.getByLabel("Install point")).toHaveValue("POINT (0 0)");
+  await expect(edit.getByLabel("Footprint")).toHaveValue(trailerOutline);
+  await expect(edit.getByLabel("Type name")).toHaveValue("trailer");
+  await edit.getByLabel("Name", { exact: true }).fill(" Empty ");
+  await expect(save).toBeDisabled();
+  await edit.getByText("Cancel").click();
+  await expect(pencil).toBeFocused();
+  await pencil.click();
+  await expect(edit.getByLabel("Name", { exact: true })).toHaveValue(name);
+  await edit.getByLabel("Name", { exact: true }).fill(renamed);
+  await edit.getByLabel("Install point").fill("POINT(0.1 0)");
+  await edit.getByText("Insert template").click();
+  const json = edit.getByLabel("Kinematics");
+  expect(JSON.parse(await json.inputValue())).toEqual({ ...trailerModel, pivotal_point: "", rear_wheel_center: "" });
+  await expect(edit.getByRole("alert")).toContainText("Pivotal X");
+  await json.fill(JSON.stringify(trailerModel, null, 2));
+  await expect(save).toBeEnabled();
+  await edit.screenshot({ path: info.outputPath("edit-trailer.png") });
+  await save.click();
+  await expect(edit).toHaveCount(0);
+  await expect(link).toHaveValue(id);
+  await expect(link.locator("option:checked")).toHaveText(renamed + " · Set carrier");
+  await expect(nav.id("start")).toBeEnabled();
+  await panel.getByRole("button", { name: "View details for " + renamed }).click();
+  const details = page.getByRole("dialog", { name: "Object details" });
+  expect(JSON.parse(await details.locator("dd").last().innerText())).toEqual(trailerModel);
+  await details.getByText("Done").click();
+  await nav.noMotion();
+  expect((await nav.calls()).some((c) => c.type === "setCarrier")).toBe(false);
+  await panel.getByRole("button", { name: "Set carrier", exact: true }).click();
+  await expect(panel).toContainText("accepted");
+  const payload = JSON.parse((await nav.calls()).find((c) => c.type === "setCarrier")!.payload!);
+  expect(payload).toEqual({
+    name: "studio-" + id + "-v2",
+    type: "trailer",
+    properties: {
+      install_point: "POINT(0.1 0)",
+      footprint: trailerOutline,
+      kinematics: trailerModel,
+    },
+  });
+  await nav.id("start").click();
+  await expect.poll(() => nav.targets()).toEqual(["A"]);
+  const busyEdit = panel.getByRole("button", { name: "Edit " + renamed });
+  await expect(busyEdit).toBeDisabled();
+  await expect(busyEdit).toHaveAttribute("title", /In use/);
+  await expect(link.locator("option:checked")).toHaveText(renamed + " · Set carrier");
+  await nav.simulate("result", { errorCode: 0 });
+  await expect(nav.id("status")).toContainText("Completed");
+  await expect(busyEdit).toBeEnabled();
+  const writes = (await nav.calls()).filter((c) => c.type === "setCarrier");
+  expect(writes).toHaveLength(2);
+  expect(JSON.parse(writes[1].payload!)).toEqual(payload);
 });

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp } from "@carbon/icons-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, Close, ZoomIn } from "@carbon/icons-react";
 import type { DecodedImage, MediaFrame } from "../types/dds";
 import { decodeMediaFrame, drawDepthToCanvas } from "../protocol/mediaFrame";
 import { latestDataStore } from "../state/latestDataStore";
@@ -10,6 +10,7 @@ interface Props {
   configs: Record<string, LayerConfig>;
   /** Toggles an imagery layer and its independent subscription. */
   onVisible?: (id: string, visible: boolean) => void;
+  onStopNavigation?: () => void;
 }
 
 const IMAGE_TOPICS = [
@@ -31,13 +32,6 @@ function isMediaFrame(value: unknown): value is MediaFrame {
     "payload" in value &&
     (value as MediaFrame).payload instanceof Uint8Array
   );
-}
-
-function imageDimensions(image: DecodedImage): string {
-  if (image.kind === "depth") {
-    return `${image.width} × ${image.height}`;
-  }
-  return `${image.bitmap.width} × ${image.bitmap.height}`;
 }
 
 function useDecodedImage(
@@ -136,7 +130,7 @@ function useDecodedImage(
 
     const unsubscribe = latestDataStore.subscribe((changedTopic, sample) => {
       if (changedTopic !== topic) return;
-      if (sample.status === "waiting" || sample.status === "cleared") {
+      if (sample.status !== "valid") {
         generation += 1;
         pending = null;
         if (timer) {
@@ -146,7 +140,7 @@ function useDecodedImage(
         clearImage();
         return;
       }
-      if (sample.status !== "valid" || !isMediaFrame(sample.value)) return;
+      if (!isMediaFrame(sample.value)) return;
       pending = sample.value;
       schedule();
     });
@@ -167,26 +161,42 @@ function useDecodedImage(
   return { image, error, codec, measuredHz };
 }
 
-function ImageTile({
-  topic,
+function LiveImage({
+  image,
   label,
-  code,
-  active,
-  onToggle,
+  metadata,
+  time,
+  rateHz,
+  error,
+  onStopNavigation,
 }: {
-  topic: string;
+  image: DecodedImage;
   label: string;
-  code: string;
-  active: boolean;
-  onToggle?: (visible: boolean) => void;
+  metadata: string;
+  time: string;
+  rateHz: number | null;
+  error: string | null;
+  onStopNavigation?: () => void;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [rateHz, setRateHz] = useState<number | null>(1);
-  const { image, error, codec, measuredHz } = useDecodedImage(topic, active, rateHz);
+  const [expanded, setExpanded] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  // Move a single canvas between empty hosts. Switching views never decodes or paints a second frame.
+  const [canvas] = useState(() => document.createElement("canvas"));
+  const mountCanvas = useCallback(
+    (host: HTMLSpanElement | null) => {
+      if (host) host.append(canvas);
+    },
+    [canvas],
+  );
+
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    const viewer = dialog.current!;
+    viewer.showModal();
+    return () => viewer.close();
+  }, [expanded]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !image) return;
     if (image.kind === "depth") {
       drawDepthToCanvas(image, canvas, 5000);
       return;
@@ -201,7 +211,96 @@ function ImageTile({
     context.rotate(Math.PI);
     context.drawImage(image.bitmap, 0, 0);
     context.restore();
-  }, [image]);
+  }, [canvas, image]);
+
+  function closeViewer() {
+    dialog.current?.close();
+    setExpanded(false);
+  }
+
+  const { width, height } = image.kind === "depth" ? image : image.bitmap;
+  return (
+    <>
+      <button
+        type="button"
+        className="image-zoom"
+        aria-label={`Enlarge ${label}`}
+        title={`Enlarge ${label}`}
+        aria-haspopup="dialog"
+        onClick={() => setExpanded(true)}
+      >
+        {!expanded && <span ref={mountCanvas} />}
+        <ZoomIn size={16} aria-hidden="true" />
+      </button>
+      {expanded && (
+        <dialog
+          ref={dialog}
+          className="image-viewer"
+          aria-label={`${label} live view`}
+          style={{ width: `max(400px, calc((94dvh - 100px) * ${width / height}))` }}
+          onKeyDown={(event) => event.stopPropagation()}
+          onCancel={(event) => {
+            event.preventDefault();
+            closeViewer();
+          }}
+        >
+          <div className="viewer-heading">
+            <h2>{label}</h2>
+            <span className="mono">{metadata}</span>
+            <button type="button" aria-label="Close live view" onClick={closeViewer}>
+              <Close size={22} />
+            </button>
+          </div>
+          <span className="viewer-frame" ref={mountCanvas} />
+          {error && <p role="alert">{error}</p>}
+          <div className="viewer-footer mono">
+            <span>{time}</span>
+            <strong>{rateHz === null ? "Full" : `${rateHz} fps`}</strong>
+            {onStopNavigation && (
+              <button
+                type="button"
+                className="nav-stop"
+                onClick={() => {
+                  closeViewer();
+                  onStopNavigation();
+                }}
+              >
+                Stop navigation
+              </button>
+            )}
+          </div>
+        </dialog>
+      )}
+    </>
+  );
+}
+
+function ImageTile({
+  topic,
+  label,
+  code,
+  active,
+  onToggle,
+  onStopNavigation,
+}: {
+  topic: string;
+  label: string;
+  code: string;
+  active: boolean;
+  onToggle?: (visible: boolean) => void;
+  onStopNavigation?: () => void;
+}) {
+  const [rateHz, setRateHz] = useState<number | null>(1);
+  const { image, error, codec, measuredHz } = useDecodedImage(topic, active, rateHz);
+  const size = image?.kind === "bitmap" ? image.bitmap : image;
+  const metadata = size
+    ? `${size.width} × ${size.height}${codec ? ` · ${codec.toUpperCase()}` : ""}`
+    : active
+      ? "waiting"
+      : "off";
+  const time = image
+    ? `t=${image.timestamp.toFixed(3)}${measuredHz > 0 ? ` · ${measuredHz.toFixed(1)} Hz` : ""}`
+    : "no frame";
 
   return (
     <article className={`image-tile${active ? " is-active" : ""}`}>
@@ -211,34 +310,31 @@ function ImageTile({
           <span className="image-code">{code}</span>
         </span>
         <span className="image-meta mono" title={codec ? `${codec.toUpperCase()} stream` : undefined}>
-          {image
-            ? `${imageDimensions(image)}${codec ? ` · ${codec.toUpperCase()}` : ""}`
-            : active
-              ? "waiting"
-              : "off"}
+          {metadata}
         </span>
       </header>
-      <canvas ref={canvasRef} className={image ? "visible" : ""} />
-      {!image ? (
-        <p className="image-empty">
-          {active ? "Subscribed · waiting for frame" : "Stream disabled"}
-        </p>
-      ) : null}
+      {image && active ? (
+        <LiveImage
+          image={image}
+          label={label}
+          metadata={metadata}
+          time={time}
+          rateHz={rateHz}
+          error={error}
+          onStopNavigation={onStopNavigation}
+        />
+      ) : (
+        <p className="image-empty">{active ? "Subscribed · waiting for frame" : "Stream disabled"}</p>
+      )}
       {error ? <p className="image-error">{error}</p> : null}
       <footer className="image-tile-footer">
         <span className={`stream-led${active ? (image ? " live" : " waiting") : ""}`} aria-hidden="true" />
-        <span className="image-time mono">
-          {image
-            ? `t=${image.timestamp.toFixed(3)}${measuredHz > 0 ? ` · ${measuredHz.toFixed(1)} Hz` : ""}`
-            : "no frame"}
-        </span>
+        <span className="image-time mono">{time}</span>
         <select
           className="image-rate"
           aria-label={`${label} stream rate`}
           value={rateHz === null ? "full" : String(rateHz)}
-          onChange={(event) =>
-            setRateHz(event.target.value === "full" ? null : Number(event.target.value))
-          }
+          onChange={(event) => setRateHz(event.target.value === "full" ? null : Number(event.target.value))}
         >
           <option value="0.5">0.5 fps</option>
           <option value="1">1 fps</option>
@@ -266,10 +362,11 @@ function ImageTile({
  * @brief Collapsible imagery dock for camera, top camera, and depth streams.
  * @param[in] configs Layer configuration supplying stream visibility.
  * @param[in] onVisible Toggles an imagery layer and therefore its subscription.
+ * @param[in] onStopNavigation Existing stop action while a navigation task is controllable.
  * @note Each tile owns its decoder and renders independently; toggling a stream
  *       never creates another WebGL scene or blocks the map tools.
  */
-export function ImagePanel({ configs, onVisible }: Props) {
+export function ImagePanel({ configs, onVisible, onStopNavigation }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const activeStreams = IMAGE_TOPICS.filter((entry) => configs[entry.layer]?.visible).length;
 
@@ -301,9 +398,8 @@ export function ImagePanel({ configs, onVisible }: Props) {
               label={entry.label}
               code={entry.code}
               active={configs[entry.layer]?.visible ?? false}
-              onToggle={
-                onVisible ? (visible) => onVisible(entry.layer, visible) : undefined
-              }
+              onStopNavigation={onStopNavigation}
+              onToggle={onVisible ? (visible) => onVisible(entry.layer, visible) : undefined}
             />
           ))}
         </div>

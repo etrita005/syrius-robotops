@@ -85,6 +85,9 @@ export function decodeRobotShape(value: unknown, receivedAt = Date.now()): Robot
   if (!record) throw new Error("robot shape must be an object");
   const robot = parseShapeModel(record.robot);
   const carrier = parseShapeModel(record.carrier);
+  const raw = asRecord(record.carrier);
+  const type = stringValue(raw?.type),
+    shape = stringValue(raw?.shape);
   const polygons = [...robot.polygons, ...carrier.polygons];
   const circles = [...robot.circles, ...carrier.circles];
   if (polygons.length === 0 && circles.length === 0) {
@@ -92,6 +95,12 @@ export function decodeRobotShape(value: unknown, receivedAt = Date.now()): Robot
   }
   return {
     id: stringValue(record.id) ?? "",
+    ...(typeof raw?.type === "string" &&
+    typeof raw.shape === "string" &&
+    ((type && shape && (carrier.polygons.length || carrier.circles.length)) ||
+      (!raw.type && !raw.shape && !carrier.circles.length))
+      ? { carrier: { type: type ?? "", shape: shape ?? "" } }
+      : {}),
     polygons,
     circles,
     receivedAt,
@@ -147,10 +156,7 @@ export function decodeRobotInfo(value: unknown): RobotShadowData {
   return shadow;
 }
 
-export function decodeShadowCollection(
-  value: unknown,
-  receivedAt = Date.now(),
-): RobotShadowCollectionData {
+export function decodeShadowCollection(value: unknown, receivedAt = Date.now()): RobotShadowCollectionData {
   const record = asRecord(value);
   if (!record) throw new Error("shadow collection must be an object");
   const items = asArray(record.shadows);

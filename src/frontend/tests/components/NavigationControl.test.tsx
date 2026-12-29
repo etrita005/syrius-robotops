@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { NavigationAlerts } from "../../src/components/robots/robot-visualization/state/navigationAlerts";
+import { SiteObjectPanel } from "../../src/components/robots/robot-visualization/components/SiteObjectPanel";
 import { NavigationControlPanel } from "../../src/components/robots/robot-visualization/components/NavigationControlPanel";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useNavigationControl } from "../../src/components/robots/robot-visualization/hooks/useNavigationControl";
@@ -20,7 +21,7 @@ const a = { id: "M2:A", name: "A", x: 1.25, y: -2.5 };
 const b = { ...a, id: "M2:B", name: "B" };
 const snapshot = { ...idle, frame: "map", unit: "m", pointsVersion: "1", points: [a, b], warnings: [] };
 const running = { ...idle, revision: 1, state: "Running", taskId: "T", target: a };
-const accepted = { ...running, leaseToken: "test", controlEpoch: 1 };
+const accepted = running;
 const requests: { action: string; body: Record<string, unknown>; sketchId: string | null }[] = [];
 let stream: EventTarget;
 const responses = new Map<string, Promise<unknown>>();
@@ -72,7 +73,7 @@ afterEach(() => {
 
 async function open() {
   const { result } = renderHook(() => useNavigationControl("S", "R", "visual", true));
-  expect(requests).toHaveLength(0);
+  expect(requests.map((r) => r.action)).toEqual(["status"]);
   await act(async () => result.current.control.toggle());
   expect(result.current.map.points).toEqual(snapshot.points);
   return result;
@@ -84,6 +85,45 @@ const live = { ...snapshot, sketchId: "floor-1", canControl: false };
 function pose(sketch_id: string) {
   latestDataStore.set("slam_pose", decodePose({ x: 0, y: 1, theta: 0, sketch_id }));
 }
+
+it("keeps selection separate from custom deletion and exposes only allowed row actions", async () => {
+  const common = {
+    kind: "carrier",
+    carrierType: "cart",
+    installPointWkt: "POINT(0 0)",
+    revision: "1",
+    perceptionWkt: "",
+    footprintWkt: "",
+    kinematicsText: "",
+    references: 0,
+  };
+  responses.set(
+    "site-objects",
+    Promise.resolve([
+      { ...common, id: "builtin:empty", name: "Empty", source: "builtin" },
+      { ...common, id: "c1", name: "Bay cart", source: "custom", deviceName: "studio-c1-v1" },
+      { ...common, id: "c2", name: "Linked", source: "custom", references: 1 },
+    ]),
+  );
+  function Library() {
+    return <SiteObjectPanel model={useNavigationControl("S", "R", "visual", true)} />;
+  }
+  render(<Library />);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Carriers & facilities" })));
+  expect(screen.getAllByRole("button", { name: /^View details for / })).toHaveLength(3);
+  expect(screen.queryByRole("button", { name: "Delete Empty" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit Empty" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Edit Linked" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Delete Linked" })).toBeDisabled();
+  const empty = screen.getByRole("button", { name: /^Empty Carrier/ });
+  fireEvent.click(empty);
+  fireEvent.click(screen.getByRole("button", { name: "Delete Bay cart" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Delete Bay cart from the shared library?");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(empty).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Set carrier" })).toBeDisabled();
+  expect(requests.every((r) => ["status", "site-objects"].includes(r.action))).toBe(true);
+});
 
 it("retries on first valid pose and allows only local selection on live points", async () => {
   responses.set("status", Promise.resolve(readonlyStatus));
@@ -185,7 +225,7 @@ it("NAV-INT-02 publishes only the latest refresh and retains exact coordinates",
   expect(model.current.map.points).toEqual(moved.points);
 });
 
-it("NAV-INT-11 ignores foreign or old events and revokes on stream loss before resync", async () => {
+it("NAV-INT-11 ignores foreign or old events and keeps Stop available across stream loss", async () => {
   const model = await open();
   act(() => model.current.map.onFocus(a.id));
   await act(() => model.current.control.start());
@@ -203,7 +243,8 @@ it("NAV-INT-11 ignores foreign or old events and revokes on stream loss before r
   await act(async () => {
     stream.dispatchEvent(new Event("error"));
   });
-  expect(requests.at(-1)?.action).toBe("revoke");
+  expect(requests.some((r) => ["stop", "revoke"].includes(r.action))).toBe(false);
+  expect(model.current.control.canStop).toBe(true);
   const resume = delay("status");
   act(() => {
     stream.dispatchEvent(new Event("open"));
@@ -251,32 +292,49 @@ it("NAV-INT-13 revokes the exact pending page and never adopts a late create", a
   expect(model.current.status?.state).toBe("Idle");
 });
 
-it("does not renew a stalled stop or queue heartbeats behind a delayed response", async () => {
+it("NAV-INT-09 reconnects without renewals and stops by task ID before connecting visualization", async () => {
   vi.useFakeTimers();
-  const model = await open();
-  const control = model.current.control;
-  act(() => model.current.map.onFocus(a.id));
-  await act(() => control.start());
-  const renew = delay("heartbeat");
+  responses.set("status", Promise.resolve(running));
+  const { result } = renderHook(() => useNavigationControl("S", "R", "", false));
+  await act(async () => vi.advanceTimersByTimeAsync(30000).then(() => {}));
+  expect(result.current.enabled).toBe(false);
+  expect(result.current.control.canStop).toBe(true);
+  expect(requests.map((r) => r.action)).toEqual(["status"]);
+  const finish = delay("stop");
   act(() => {
-    vi.advanceTimersByTime(4000);
+    void result.current.control.stop();
   });
-  const stop = delay("stop");
-  act(() => {
-    void control.stop();
-  });
-  await act(async () => renew(running));
-  act(() => {
-    vi.advanceTimersByTime(6000);
-  });
-  expect(requests.filter((r) => r.action === "heartbeat")).toHaveLength(1);
-  expect(model.current.startReason).toContain("Stopping");
-  await act(async () => stop({ ...running, state: "Stopped", revision: 2 }));
-  expect(model.current.startReason).toBe("");
-  expect(model.current.focusedId).toBe(a.id);
+  await act(async () => vi.advanceTimersByTimeAsync(10000).then(() => {}));
+  expect(result.current.control.canStop).toBe(false);
+  expect(requests.map((r) => r.action)).toEqual(["status", "stop"]);
+  expect(requests.at(-1)?.body.taskId).toBe("T");
+  expect(requests.at(-1)?.body).not.toHaveProperty("leaseToken");
+  await act(async () => finish({ ...running, state: "Stopped", revision: 2 }));
+  expect(result.current.status?.state).toBe("Stopped");
 });
 
-it("keeps a failed revoke visible after Off despite newer running feedback", async () => {
+it("NAV-INT-13 detaching a submitting page leaves the accepted task on the backend", async () => {
+  const model = await open();
+  const finish = delay("tasks");
+  act(() => {
+    model.current.map.onFocus(a.id);
+    void model.current.control.start();
+  });
+  act(() => {
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  cleanup();
+  await act(async () => finish(running));
+  expect(requests.some((r) => ["stop", "revoke", "heartbeat"].includes(r.action))).toBe(false);
+  responses.set("status", Promise.resolve({ ...running, observer: true }));
+  const { result } = renderHook(() => useNavigationControl("S", "R", "visual", true));
+  await act(async () => result.current.control.toggle());
+  expect(result.current.status?.taskId).toBe("T");
+  expect(result.current.control.canStop).toBe(false);
+  expect(result.current.startReason).toContain("Read only");
+});
+
+it("keeps a failed stop visible after Off despite newer running feedback", async () => {
   const model = await open();
   responses.set("alerts", Promise.resolve([]));
   render(<NavigationAlerts />);
@@ -284,7 +342,7 @@ it("keeps a failed revoke visible after Off despite newer running feedback", asy
   await act(() => model.current.control.start());
   let fail!: () => void;
   responses.set(
-    "revoke",
+    "stop",
     new Promise((_, reject) => {
       fail = () => reject(new Error("offline"));
     }),
@@ -305,6 +363,17 @@ it("keeps a failed revoke visible after Off despite newer running feedback", asy
     feedback("Stopped", 3);
   });
   expect(screen.queryByTestId("navigation-alert")).toBeNull();
+});
+
+it("NAV-INT-33 shows the strict departure distance during verification", async () => {
+  const model = await open();
+  act(() => {
+    stream.dispatchEvent(
+      new MessageEvent("navigation.status", { data: JSON.stringify({ ...running, phase: "Verify departure" }) }),
+    );
+  });
+  render(<NavigationControlPanel model={model.current} />);
+  expect(screen.getByTestId("navigation-status").textContent).toContain("Checking distance from charger (> 1.0 m)");
 });
 
 it("suppresses repeated Enter on Start and rejects duplicate selections", async () => {
@@ -374,7 +443,7 @@ it("NAV-INT-11 retains the current task when a detached device reports a late te
   expect(model.current.control.canStop).toBe(true);
 });
 
-it("TC-E2E-NAV-018 binds live confirmation to the current draft, refresh and page", async () => {
+it("TC-E2E-NAV-018 starts the current live draft without a checkbox and validates its page", async () => {
   pose("floor-1");
   responses.set("points", Promise.resolve({ ...live, canControl: true }));
   responses.set("status", Promise.resolve({ ...readonlyStatus, live: true }));
@@ -382,20 +451,15 @@ it("TC-E2E-NAV-018 binds live confirmation to the current draft, refresh and pag
   const model = await open();
   const control = model.current.control;
   act(() => control.selectOnMap(a.id));
-  await act(control.start);
   expect(requests.some((r) => r.action === "tasks")).toBe(false);
-  act(() => control.confirmLive(true));
-  await act(control.refresh);
-  expect(control.read().confirmed).toBe(false);
-  act(() => control.confirmLive(true));
   await act(control.start);
   expect(requests.find((r) => r.action === "tasks")?.body).toMatchObject({
-    confirmLiveMotion: true,
+    retryCount: 3,
     visualizationPageInstanceId: "visual",
     pointIds: [a.id],
   });
-  expect(control.read().confirmed).toBe(false);
+  expect(requests.find((r) => r.action === "tasks")?.body).not.toHaveProperty("confirmLiveMotion");
   expect(control.canStop).toBe(true);
   await act(async () => pose("new"));
-  expect(requests.some((r) => r.action === "revoke")).toBe(true);
+  expect(requests.some((r) => ["stop", "revoke"].includes(r.action))).toBe(false);
 });

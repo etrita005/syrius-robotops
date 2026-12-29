@@ -2,7 +2,8 @@ import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { ApiError } from "../../../../api/client.js";
 import {
   navigationApi,
-  type Lease,
+  objectsApi,
+  type SiteObject,
   type NavigationMode,
   type NavigationPoint,
   type NavigationPoints,
@@ -30,7 +31,11 @@ export interface NavigationMapProps {
 }
 
 interface PanelState {
-  confirmed: boolean;
+  retries: string;
+  binding: boolean;
+  libraryOpen: boolean;
+  objects: SiteObject[];
+  catalogError: string;
   enabled: boolean;
   loading: boolean;
   stale: boolean;
@@ -48,7 +53,11 @@ interface PanelState {
 }
 
 const empty: PanelState = {
-  confirmed: false,
+  retries: "3",
+  binding: false,
+  libraryOpen: false,
+  objects: [],
+  catalogError: "",
   enabled: false,
   loading: false,
   stale: false,
@@ -84,7 +93,9 @@ function currentSketch() {
 function matches(status: NavigationStatus | null, snapshot: NavigationPoints) {
   if (snapshot.sketchId !== undefined) {
     if (!status || snapshot.simulated) return false;
-    const active = ["Starting", "Running", "Stopping", "Unconfirmed"].includes(status.state);
+    const active = ["Starting", "Running", "Retrying", "ApplyingCarrier", "Stopping", "Unconfirmed"].includes(
+      status.state,
+    );
     const scopeMatches = snapshot.canControl
       ? status.live === true &&
         (!active || (status.vectorId === snapshot.vectorId && status.mapRevision === snapshot.mapRevision))
@@ -111,7 +122,17 @@ function matches(status: NavigationStatus | null, snapshot: NavigationPoints) {
   );
 }
 
-function validate({ mode, rounds, checkedIds, focusedId }: PanelState) {
+function validate({ mode, rounds, checkedIds, focusedId, retries, snapshot, binding, objects }: PanelState) {
+  if (binding) return "Saving point association...";
+  if (!/^\d+$/.test(retries) || Number(retries) > 10) return "Enter 0 to 10 retries.";
+  const selected = new Set(mode === "single" ? [focusedId] : checkedIds);
+  const errors = snapshot?.points.flatMap((p) => {
+    if (!p.objectId || !selected.has(p.id)) return [];
+    const obj = objects.find((o) => o.id === p.objectId);
+    const error = p.bindingInvalid || !obj ? "Refresh or change the association" : obj.issue;
+    return error ? [p.name + " · " + error] : [];
+  });
+  if (errors?.length) return errors.join(" / ");
   if (mode === "single") return focusedId ? "" : "Select a point in the list.";
   if (checkedIds.length < 2 || new Set(checkedIds).size !== checkedIds.length)
     return "Check at least two distinct points.";
@@ -127,14 +148,11 @@ class NavigationControl {
   private listeners = new Set<() => void>();
   private api;
   private page = "";
-  private lease: Lease | null = null;
   private request = 0;
   private sketchId?: string;
   private poseExpiry?: number;
   private sync = 0;
   private online = false;
-  private timer?: number;
-  private renewing?: Lease;
   private attempt = "";
   private visible = false;
 
@@ -156,15 +174,88 @@ class NavigationControl {
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((notify) => notify());
   };
-  edit = (patch: Partial<Pick<PanelState, "focusedId" | "checkedIds" | "mode" | "rounds">>) =>
-    this.update({ ...patch, confirmed: false });
-  confirmLive = (confirmed: boolean) => this.update({ confirmed });
+  edit = (patch: Partial<Pick<PanelState, "focusedId" | "checkedIds" | "mode" | "rounds" | "retries">>) =>
+    this.update(patch);
+  private catalogRequest = 0;
+  loadObjects = async () => {
+    const request = ++this.catalogRequest;
+    try {
+      const objects = await objectsApi.list();
+      if (request === this.catalogRequest) this.update({ objects, catalogError: "" });
+    } catch (error) {
+      if (request === this.catalogRequest) this.update({ catalogError: message(error) });
+    }
+  };
+  objectSaved = async (id: string) => {
+    const { snapshot, enabled } = this.state;
+    if (
+      enabled &&
+      snapshot &&
+      (snapshot.points.some((p) => p.objectId === id) || snapshot.orphanBindings?.some((p) => p.objectId === id))
+    ) {
+      await this.refreshPoints(false);
+    }
+    await this.loadObjects();
+  };
+  showLibrary = (libraryOpen: boolean) => {
+    this.update({ libraryOpen });
+    if (libraryOpen) {
+      void this.loadObjects();
+      void this.checkDevice();
+    }
+  };
+  checkDevice = async () => {
+    const attempt = this.attempt;
+    try {
+      const status = await this.api.status();
+      if (attempt === this.attempt) this.accept(status);
+    } catch (error) {
+      if (attempt === this.attempt) this.update({ catalogError: message(error) });
+    }
+  };
+  setCarrier = async (item?: SiteObject, resolveOperationId?: string) => {
+    if (!this.attempt || this.active || connectionManager.getStatus().state !== "connected")
+      throw Error("Robot unavailable");
+    try {
+      return await this.api.carrier({
+        action: item ? "set" : "clear",
+        objectId: item?.id,
+        revision: item?.revision,
+        requestId: createPageInstanceId(),
+        visualizationPageInstanceId: this.attempt,
+        resolveOperationId,
+      });
+    } finally {
+      await this.checkDevice();
+    }
+  };
+  bind = async (id: string, objectId: string | null) => {
+    const { snapshot, binding } = this.state;
+    if (!snapshot || binding || !this.attempt) return;
+    this.update({ binding: true, error: "" });
+    try {
+      const result = await this.api.bind(id, {
+        objectId,
+        pointsVersion: snapshot.pointsVersion,
+        bindingsVersion: snapshot.bindingsVersion,
+        visualizationPageInstanceId: this.attempt,
+      });
+      if (snapshot === this.state.snapshot) this.update({ snapshot: { ...snapshot, ...result } });
+      void this.loadObjects();
+    } catch (error) {
+      if (snapshot === this.state.snapshot) this.update({ error: message(error), stale: true });
+    } finally {
+      if (this.state.enabled) this.update({ binding: false });
+    }
+  };
   selectOnMap = (focusedId: string) => {
-    this.update({ confirmed: false, focusedId, mode: "single", focusRequest: this.state.focusRequest + 1 });
+    this.update({ focusedId, mode: "single", focusRequest: this.state.focusRequest + 1 });
   };
 
   get active() {
-    return ["Starting", "Running", "Stopping", "Unconfirmed"].includes(this.state.status?.state ?? "");
+    return ["Starting", "Running", "Retrying", "ApplyingCarrier", "Stopping", "Unconfirmed"].includes(
+      this.state.status?.state ?? "",
+    );
   }
 
   private validStatus(status: NavigationStatus, baseline: number) {
@@ -181,7 +272,6 @@ class NavigationControl {
     if (!this.validStatus(status, this.state.status?.revision ?? 0)) return;
     const { snapshot } = this.state;
     this.update({ status });
-    if (!this.active || status.state === "Unconfirmed") this.releaseLease();
     if (snapshot && !matches(status, snapshot)) this.invalidateMap();
   };
 
@@ -197,7 +287,6 @@ class NavigationControl {
   private invalidateMap() {
     this.request++;
     this.update({
-      confirmed: false,
       snapshot: null,
       checkedIds: [],
       focusedId: null,
@@ -205,7 +294,6 @@ class NavigationControl {
       stale: false,
       error: mapError,
     });
-    if (this.lease || this.state.submitting) this.revoke();
   }
 
   private synchronize = async () => {
@@ -220,7 +308,6 @@ class NavigationControl {
     } catch (error) {
       if (sync !== this.sync) return;
       this.update({ error: message(error) });
-      if (this.lease || this.state.submitting) this.revoke();
     }
   };
 
@@ -250,38 +337,46 @@ class NavigationControl {
       },
       () => {
         this.online = true;
-        if (this.state.enabled || this.active) void this.synchronize();
+        void this.synchronize();
       },
       () => {
         this.online = false;
         this.sync++;
         this.update({ ready: false });
-        if (this.lease || this.state.submitting) this.revoke();
       },
     );
+    if (!this.online) void this.synchronize();
     const disconnect = connectionManager.onStatus((status) => {
-      if (status.state !== "connected") this.off();
+      if (status.state !== "connected") this.detach();
     });
-    window.addEventListener("pagehide", this.off, true);
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) void this.synchronize();
+    };
+    window.addEventListener("pageshow", restore);
     return () => {
-      this.off();
+      window.clearTimeout(this.poseExpiry);
+      this.request++;
+      this.sync++;
+      this.online = false;
       unsubscribePose();
       disconnect();
       unsubscribe();
-      window.removeEventListener("pagehide", this.off, true);
+      window.removeEventListener("pageshow", restore);
     };
   };
 
   setContext(attempt: string, visible: boolean) {
-    if (attempt !== this.attempt) this.off();
-    this.attempt = attempt;
+    if (attempt !== this.attempt) {
+      this.detach();
+      this.attempt = attempt;
+      if (attempt && this.state.libraryOpen) void this.checkDevice();
+    }
     this.visible = visible;
   }
 
   toggle = () => {
     if (this.state.enabled) return this.off();
     if (!this.attempt || connectionManager.getStatus().state !== "connected") return;
-    this.page = createPageInstanceId();
     this.sketchId = currentSketch();
     this.update({ enabled: true });
     this.observePose();
@@ -290,51 +385,25 @@ class NavigationControl {
 
   off = () => {
     if (!this.state.enabled) return;
-    window.clearTimeout(this.poseExpiry);
-    this.request++;
-    this.sync++;
-    this.revoke();
-    this.update({ ...empty, status: this.state.status });
+    void this.stop();
+    this.detach();
   };
 
-  private releaseLease() {
-    this.lease = null;
-    window.clearInterval(this.timer);
+  private detach() {
+    if (!this.state.enabled) return;
+    window.clearTimeout(this.poseExpiry);
+    this.request++;
+    const { status, libraryOpen, objects, submitting, stopping, ready } = this.state;
+    this.update({ ...empty, status, libraryOpen, objects, submitting, stopping, ready });
   }
 
-  private revoke() {
-    // Invalidate even a create whose response (and lease) has not arrived yet.
-    const page = this.page;
-    const risk = !!this.lease || this.state.submitting;
-    const revision = this.state.status?.revision;
-    const nextPage = createPageInstanceId();
-    this.page = nextPage;
-    this.releaseLease();
-    this.update({ confirmed: false, submitting: false, stopping: risk });
-    void this.api
-      .revoke(page)
-      .then((status) => {
-        this.accept(status);
-        if (risk && (status.state === "Unconfirmed" || (!this.online && status.state === "Stopping"))) {
-          reportStopRisk(status);
-        }
-      })
-      .catch(() => {
-        // Feedback may have advanced while the revoke was in flight.
-        const current = this.state.status;
-        if (risk && current && (this.active || current.revision === revision)) reportStopRisk(current);
-      })
-      .finally(() => {
-        if (this.page === nextPage && this.state.stopping && !this.lease) this.update({ stopping: false });
-      });
-  }
-
-  refresh = async () => {
+  refresh = () => this.refreshPoints(true);
+  private async refreshPoints(reloadObjects: boolean) {
     if (!this.state.enabled) return;
     const request = ++this.request;
     const sync = this.sync;
     const baseline = this.state.status?.revision ?? 0;
-    this.update({ confirmed: false, loading: true, error: "" });
+    this.update({ loading: true, error: "" });
     try {
       const sketchId = currentSketch();
       const [snapshot, status] = await Promise.all([this.api.points(sketchId, this.attempt), this.api.status()]);
@@ -348,6 +417,7 @@ class NavigationControl {
         (snapshot.sketchId !== undefined && snapshot.sketchId !== sketchId)
       )
         return this.invalidateMap();
+      if (reloadObjects && snapshot.bindingsVersion) void this.loadObjects();
       const old = new Map(this.state.snapshot?.points.map((p) => [p.id, p]));
       const retained = new Set(
         snapshot.points
@@ -372,7 +442,7 @@ class NavigationControl {
         return this.invalidateMap();
       this.update({ loading: false, stale: !!this.state.snapshot, error: message(error) });
     }
-  };
+  }
 
   disabledReason(visible: boolean) {
     const { status, snapshot, enabled, ready, submitting, stopping, stale, loading } = this.state;
@@ -385,38 +455,13 @@ class NavigationControl {
     if (stopping || status?.state === "Stopping") return "Stopping navigation.";
     if (status?.state === "Unconfirmed") return "Stop unconfirmed.";
     if (submitting) return "Starting navigation...";
-    if (this.active && !this.lease) return "Read only. Another page controls this robot.";
+    if (this.active && status?.observer) return "Read only. Open the original solution and robot to control this task.";
     if (!snapshot.canControl || (!status?.canControl && !status?.live))
       return "Read only. Reconnect to a registered robot to enable control.";
-    if (status.live) {
-      const invalid = validate(this.state);
-      if (invalid) return invalid;
-      if (!this.state.confirmed) return "Confirm the on-site checks before starting.";
-    }
+    if (status.carrierBusy || status.state === "ApplyingCarrier") return "Waiting for the carrier write.";
+    if (status.carrierWrite?.state === "unknown") return "Verify the carrier in Carriers & facilities.";
     return "";
   }
-
-  private heartbeat = async () => {
-    const lease = this.lease;
-    if (
-      !lease ||
-      this.renewing === lease ||
-      this.state.stopping ||
-      (this.state.status?.state === "Stopping" && !this.state.status.pendingTaskId)
-    )
-      return;
-    this.renewing = lease;
-    try {
-      const status = await this.api.heartbeat(this.page, lease);
-      if (lease === this.lease) this.accept(status);
-    } catch (error) {
-      if (lease !== this.lease) return;
-      this.revoke();
-      this.update({ error: message(error) });
-    } finally {
-      if (this.renewing === lease) this.renewing = undefined;
-    }
-  };
 
   start = async () => {
     const draft = this.state;
@@ -431,16 +476,17 @@ class NavigationControl {
     const selection = new Set(mode === "single" ? [draft.focusedId] : draft.checkedIds);
     const pointIds = draft.snapshot.points.filter((p) => selection.has(p.id)).map((p) => p.id);
     if (!pointIds.length || pointIds.length !== selection.size) return;
+    this.page = createPageInstanceId();
     const page = this.page;
-    this.update({ confirmed: false, submitting: true, error: "" });
+    this.update({ submitting: true, error: "" });
     try {
-      const { controlEpoch, leaseToken, ...status } = await this.api.create({
+      const status = await this.api.create({
         pageInstanceId: page,
         visualizationPageInstanceId: this.attempt,
         requestId: createPageInstanceId(),
         expectedTaskId: this.active ? draft.status!.taskId : null,
-        ...this.lease,
-        ...(draft.status?.live && { confirmLiveMotion: draft.confirmed }),
+        retryCount: Number(draft.retries),
+        bindingsVersion: draft.snapshot.bindingsVersion,
         pointsVersion: draft.snapshot.pointsVersion,
         pointIds,
         mode,
@@ -448,21 +494,12 @@ class NavigationControl {
       });
       if (page !== this.page) return;
       this.accept(status);
-      if (page !== this.page) return;
-      this.releaseLease();
-      const current = this.state.status;
-      if (
-        this.active &&
-        current?.state !== "Unconfirmed" &&
-        (current?.taskId === status.taskId || current?.taskId === status.pendingTaskId)
-      ) {
-        this.lease = { controlEpoch, leaseToken };
-        this.timer = window.setInterval(this.heartbeat, 2000);
-      }
     } catch (error) {
       if (page !== this.page) return;
-      this.update({ error: message(error), stale: error instanceof ApiError && error.code === "POINTS_STALE" });
-      if (!(error instanceof ApiError) || error.status >= 500 || error.status === 408) this.revoke();
+      this.update({
+        error: message(error),
+        stale: error instanceof ApiError && (error.code === "POINTS_STALE" || error.code === "BINDINGS_CHANGED"),
+      });
       void this.synchronize();
     } finally {
       if (page === this.page) this.update({ submitting: false });
@@ -472,7 +509,7 @@ class NavigationControl {
   get canStop() {
     const { status, stopping, submitting } = this.state;
     if (stopping || (status?.state === "Stopping" && !status.pendingTaskId && !submitting)) return false;
-    return submitting || (!!this.lease && this.active);
+    return submitting || (!!status?.taskId && !status.observer && status.state !== "Unconfirmed" && this.active);
   }
 
   verify = async () => {
@@ -491,19 +528,33 @@ class NavigationControl {
   stop = async () => {
     if (!this.canStop) return;
     const { status, submitting } = this.state;
-    if (submitting || !status?.taskId || !this.lease) return this.revoke();
     const page = this.page;
-    // A stalled stop must not keep the robot's fallback lease alive.
-    window.clearInterval(this.timer);
-    this.update({ stopping: true });
+    if (submitting) this.page = "";
+    this.update({ stopping: true, submitting: false });
     try {
-      this.accept(await this.api.stop(page, this.lease, status.taskId, createPageInstanceId()));
+      // A replacement can still be in transit while the previous task runs.
+      if (submitting) this.accept(await this.api.revoke(page));
+      const current = this.state.status;
+      if (
+        current?.taskId &&
+        !current.observer &&
+        this.active &&
+        current.state !== "Unconfirmed" &&
+        (current.state !== "Stopping" || current.pendingTaskId) &&
+        current.taskId === status?.taskId
+      ) {
+        this.accept(await this.api.stop(createPageInstanceId(), current.taskId, createPageInstanceId()));
+      }
+      const result = this.state.status;
+      if (result && (result.state === "Unconfirmed" || (!this.online && result.state === "Stopping")))
+        reportStopRisk(result);
     } catch (error) {
-      if (page !== this.page) return;
+      const current = this.state.status;
+      if (current && (this.active || (submitting && current.revision === status?.revision))) reportStopRisk(current);
       this.update({ error: message(error) });
-      this.revoke();
+      void this.synchronize();
     } finally {
-      if (page === this.page) this.update({ stopping: false });
+      this.update({ stopping: false });
     }
   };
 }

@@ -8,7 +8,8 @@ import { VrsGrpc, type VrsProfile } from './vrs.js';
 
 export interface LiveOptions extends NavigationConnection {
   profile?: VrsProfile;
-  binding?: (marie: MarieHttp, vrs?: VrsGrpc) => Promise<Binding | null>;
+  monitor?: boolean;
+  binding?: (marie: MarieHttp, vrs?: VrsGrpc, monitorUrl?: string) => Promise<Binding | null>;
   pendingId?: string;
 }
 
@@ -24,10 +25,11 @@ export function createLiveNavigationAdapter(
       ...options,
       pendingId,
       profile: protobufProfile({ port: ports?.vrs }),
-      async binding(marie, vrs) {
+      monitor: true,
+      async binding(marie, vrs, monitorUrl) {
         const session = monitor;
         if (!session || !vrs) return null;
-        await session.wait(vrs);
+        await session.wait(vrs, monitorUrl);
         const { deviceKey, sketchId } = session.view;
         const vector = await marie.vectorForSketch(sketchId);
         if (session !== monitor || !session.fresh) throw new NavigationError(503, 'LOCALIZATION_LOST');
@@ -92,7 +94,7 @@ function bindNavigation(
 ): NavigationAdapter & { disconnect(): void } {
   const listeners = new Set<(event: DeviceEvent) => void>();
   let channels: NavigationChannels | undefined;
-  let connecting: Promise<{ marie: MarieHttp; vrs?: VrsGrpc }> | undefined;
+  let connecting: Promise<{ marie: MarieHttp; vrs?: VrsGrpc; monitorUrl?: string }> | undefined;
   let connectedClient: VrsGrpc | undefined;
   let owned = options.pendingId;
   let closed = false;
@@ -101,7 +103,7 @@ function bindNavigation(
   async function connect() {
     const link = (channels = new NavigationChannels());
     try {
-      const endpoints = await link.open(options, profile?.port ?? null, mariePort);
+      const endpoints = await link.open(options, profile?.port ?? null, mariePort, options.monitor);
       link.signal.throwIfAborted();
       const vrs =
         endpoints.vrs && profile
@@ -120,7 +122,7 @@ function bindNavigation(
         { once: true },
       );
       connectedClient = vrs;
-      return { marie: new MarieHttp(endpoints.marie, link.signal), vrs };
+      return { marie: new MarieHttp(endpoints.marie, link.signal), vrs, monitorUrl: endpoints.monitorUrl };
     } catch (error) {
       link.close();
       connecting = undefined;
@@ -149,8 +151,8 @@ function bindNavigation(
     },
     async map() {
       if (closed || !binding) return null;
-      const { marie, vrs } = await ready();
-      return binding(marie, vrs);
+      const { marie, vrs, monitorUrl } = await ready();
+      return binding(marie, vrs, monitorUrl);
     },
     async page(vectorId, offset, limit) {
       return (await ready()).marie.page(vectorId, offset, limit);
@@ -167,7 +169,11 @@ function bindNavigation(
       check();
       return marie.plan(vectorId, pose, target);
     },
-    async send(id, route) {
+    setCarrier(payload) {
+      if (!connectedClient || owned) throw new NavigationError(409, 'VRS_NOT_READY');
+      return connectedClient.setCarrier(payload);
+    },
+    async send(id, route, _target, action) {
       check();
       // Dispatch on the channel just checked by active(). Never resume a send
       // after an asynchronous reconnect or after a simultaneous stop.
@@ -175,7 +181,7 @@ function bindNavigation(
       if (owned) throw new Error('BEHAVIOR_UNRESOLVED');
       owned = id;
       try {
-        await connectedClient.send(id, route);
+        await connectedClient.send(id, route, action);
       } catch (error) {
         if (error instanceof NavigationError && error.code === 'VRS_NOT_READY' && owned === id) owned = undefined;
         throw error;

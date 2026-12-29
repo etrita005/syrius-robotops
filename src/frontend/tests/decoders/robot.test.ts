@@ -44,3 +44,13 @@ describe("[TC-ROBOT-001] Robot shape and shadow decoding", () => {
     expect(collection.shadowDelay).toBe(0.2);
   });
 });
+
+it("NAV-INT-30 distinguishes a named carrier, explicit empty geometry, absent and malformed data", () => {
+  const polygon = JSON.stringify({ type: "polygon", x: [0, 1, 1], y: [0, 0, 1] });
+  const robot = { shape: polygon };
+  const carrier = { type: "cart", shape: polygon };
+  expect(decodeRobotShape({ robot, carrier }).carrier).toEqual(carrier);
+  expect(decodeRobotShape({ robot, carrier: { type: "", shape: "" } }).carrier?.type).toBe("");
+  expect(decodeRobotShape({ robot }).carrier).toBeUndefined();
+  expect(decodeRobotShape({ robot, carrier: { type: "old", shape: "invalid" } }).carrier).toBeUndefined();
+});

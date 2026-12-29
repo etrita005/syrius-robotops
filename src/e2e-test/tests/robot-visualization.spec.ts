@@ -1,4 +1,5 @@
-import type { Page, Response, WebSocketRoute } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import type { Locator, Page, Response, WebSocketRoute } from "@playwright/test";
 import {
   addRobotViaAPI,
   clickSidebarTab,
@@ -57,6 +58,63 @@ async function captureSockets(page: Page, reload = true): Promise<MockConnection
     await page.waitForSelector("header", { timeout: 15000 });
   }
   return connections;
+}
+
+function mediaPacket(topic: string, timestamp: number, width: number, height: number, payload: Buffer) {
+  const format = topic === "sensors_depth_image" ? { codec: "raw", pixel_format: "depth16" } : { codec: "jpeg" };
+  const header = Buffer.from(JSON.stringify({ topic, timestamp, width, height, ...format }));
+  const prefix = Buffer.alloc(12);
+  prefix.write("ISB1");
+  prefix.writeUInt32LE(header.length, 4);
+  prefix.writeUInt32LE(payload.length, 8);
+  return Buffer.concat([prefix, header, payload]);
+}
+
+async function cameraBars(page: Page, reversed: boolean) {
+  const jpeg = await page.evaluate((reverse) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 360;
+    const ctx = canvas.getContext("2d")!;
+    const bars = ["#f4f4f4", "#f1c21b", "#08bdbd", "#24a148", "#d02670", "#da1e28", "#0f62fe", "#262626"];
+    if (!reverse) bars.reverse();
+    bars.forEach((color, i) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(i * 80, 0, 80, 360);
+    });
+    return canvas.toDataURL("image/jpeg").split(",")[1];
+  }, reversed);
+  return Buffer.from(jpeg, "base64");
+}
+
+function depthRamp(reversed: boolean) {
+  const depth = Buffer.alloc(160 * 120 * 2);
+  for (let i = 0; i < depth.length / 2; i++) {
+    const x = i % 160;
+    depth.writeUInt16LE(100 + (reversed ? 159 - x : x) * 30, i * 2);
+  }
+  return depth;
+}
+
+async function measureFrameRate(time: Locator) {
+  return time.evaluate(
+    (node) =>
+      new Promise<number>((resolve) => {
+        const frames: number[] = [];
+        const observer = new MutationObserver(() => {
+          frames.push(performance.now());
+          if (frames.length === 7) {
+            observer.disconnect();
+            resolve(6000 / (frames[6] - frames[0]));
+          }
+        });
+        observer.observe(node, { subtree: true, characterData: true, childList: true });
+      }),
+  );
+}
+
+function samplePixel(canvas: Locator) {
+  return canvas.evaluate((node: HTMLCanvasElement) => [...node.getContext("2d")!.getImageData(4, 4, 1, 1).data]);
 }
 
 async function openVisualization(page: Page, robotId: string, view: "grid" | "list"): Promise<void> {
@@ -448,6 +506,140 @@ test.describe("robot_visualization with mock backend and WebSocket", () => {
     } finally {
       await deleteSolutionViaAPI(apiURL, cloneId);
     }
+  });
+
+  test("TC-E2E-RV-015: both camera views enlarge live without resubscribing or changing fps", async ({
+    appPage,
+  }, info) => {
+    const sockets = await captureSockets(appPage);
+    await openVisualization(appPage, directRobotId, "grid");
+    await expect(appPage.getByTestId("robot-visualization-status")).toContainText("CONNECTED");
+    const first = await cameraBars(appPage, false);
+    const second = await cameraBars(appPage, true);
+    for (const [label, topic, rate] of [
+      ["Camera", "sensors_camera_image", "5"],
+      ["Top camera", "sensors_top_camera_image", "full"],
+    ]) {
+      const toggle = appPage.getByRole("button", { name: `${label} stream`, exact: true });
+      const select = appPage.getByLabel(`${label} stream rate`, { exact: true });
+      const zoom = appPage.getByRole("button", { name: `Enlarge ${label}` });
+      await expect(zoom).toHaveCount(0);
+      await select.selectOption(rate);
+      await toggle.click();
+      const socket = sockets[0];
+      const operations = () => socket.commands.filter((c) => c.topic === topic).map((c) => c.op);
+      await expect.poll(operations).toEqual(["subscribe"]);
+      await expect(zoom).toHaveCount(0);
+      socket.route.send(mediaPacket(topic, 10, 640, 360, first));
+      const thumbnail = zoom.locator("canvas");
+      await expect(thumbnail).toBeVisible();
+      const initial = await samplePixel(thumbnail);
+      const bounds = (await thumbnail.boundingBox())!;
+      if (rate === "5") {
+        await appPage.locator(".image-panel").screenshot({ path: info.outputPath("imagery.png") });
+        await thumbnail.click();
+      } else {
+        await zoom.press("Enter");
+      }
+      const viewer = appPage.getByRole("dialog", { name: `${label} live view` });
+      await expect(viewer).toBeVisible();
+      await expect(viewer).toContainText("640 × 360 · JPEG");
+      await expect(viewer).toContainText(rate === "5" ? "5 fps" : "Full");
+      const large = viewer.locator("canvas");
+      expect((await large.boundingBox())!.height).toBeGreaterThan(bounds.height);
+      expect(await samplePixel(large)).toEqual(initial);
+      socket.route.send(mediaPacket(topic, 11, 640, 360, second));
+      await expect(viewer).toContainText("t=11.000");
+      await expect(viewer).toContainText("Hz");
+      await expect.poll(() => samplePixel(large)).not.toEqual(initial);
+      if (rate === "5") {
+        await appPage.keyboard.press("Escape");
+      } else {
+        await viewer.getByRole("button", { name: "Close live view" }).click();
+      }
+      await expect(viewer).toHaveCount(0);
+      await expect(zoom).toBeFocused();
+      await expect(select).toHaveValue(rate);
+      socket.route.send(mediaPacket(topic, 12, 640, 360, first));
+      await expect.poll(() => samplePixel(thumbnail)).toEqual(initial);
+      if (rate === "5") {
+        const time = appPage.locator(".image-tile").filter({ has: zoom }).locator(".image-time");
+        let index = 0;
+        const feed = setInterval(() => {
+          index++;
+          const bars = index % 8 < 4 ? first : second;
+          socket.route.send(mediaPacket(topic, 12 + index / 20, 640, 360, bars));
+        }, 50);
+        try {
+          const before = await measureFrameRate(time);
+          await zoom.click();
+          const enlarged = await measureFrameRate(viewer.locator(".viewer-footer span"));
+          await viewer.screenshot({ path: info.outputPath("camera-live.png") });
+          await appPage.keyboard.press("Escape");
+          await expect(zoom).toBeFocused();
+          const after = await measureFrameRate(time);
+          await writeFile(info.outputPath("camera-fps.json"), JSON.stringify({ before, enlarged, after }));
+          for (const hz of [before, enlarged, after]) {
+            expect(hz).toBeGreaterThan(4);
+            expect(hz).toBeLessThan(5.6);
+          }
+          expect(Math.abs(enlarged - before)).toBeLessThan(0.7);
+        } finally {
+          clearInterval(feed);
+        }
+      }
+      expect(operations()).toEqual(["subscribe"]);
+      await toggle.click();
+      await expect.poll(operations).toEqual(["subscribe", "unsubscribe"]);
+      await expect(zoom).toHaveCount(0);
+    }
+    expect(sockets).toHaveLength(1);
+  });
+
+  test("TC-E2E-RV-016: mobile depth keeps updating and Escape closes only the live view", async ({ appPage }, info) => {
+    const sockets = await captureSockets(appPage);
+    await openVisualization(appPage, directRobotId, "grid");
+    await expect(appPage.getByTestId("robot-visualization-status")).toContainText("CONNECTED");
+    await appPage.setViewportSize({ width: 320, height: 568 });
+    await appPage.getByTestId("robot-visualization-panels").click();
+    await appPage.getByRole("button", { name: /Imagery/ }).click();
+    const sheet = appPage.getByRole("dialog", { name: "Imagery", exact: true });
+    const select = sheet.getByLabel("Depth stream rate");
+    await select.selectOption("2");
+    await sheet.getByRole("button", { name: "Depth stream", exact: true }).click();
+    const topic = "sensors_depth_image";
+    const socket = sockets[0];
+    const operations = () => socket.commands.filter((c) => c.topic === topic).map((c) => c.op);
+    await expect.poll(operations).toEqual(["subscribe"]);
+    socket.route.send(mediaPacket(topic, 1, 160, 120, depthRamp(false)));
+    const zoom = sheet.getByRole("button", { name: "Enlarge Depth" });
+    const thumb = zoom.locator("canvas");
+    await expect(thumb).toBeVisible();
+    const initial = await samplePixel(thumb);
+    const bounds = (await thumb.boundingBox())!;
+    await zoom.press("Space");
+    const viewer = appPage.getByRole("dialog", { name: "Depth live view" });
+    const large = viewer.locator("canvas");
+    await expect(viewer).toBeInViewport({ ratio: 0.99 });
+    await expect(viewer).toContainText("2 fps");
+    expect((await large.boundingBox())!.height).toBeGreaterThan(bounds.height);
+    expect(await samplePixel(large)).toEqual(initial);
+    socket.route.send(mediaPacket(topic, 2, 160, 120, depthRamp(true)));
+    await expect(viewer).toContainText("t=2.000");
+    await expect.poll(() => samplePixel(large)).not.toEqual(initial);
+    await appPage.screenshot({ path: info.outputPath("depth-live.png") });
+    await appPage.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    await expect(sheet).toBeVisible();
+    await expect(zoom).toBeFocused();
+    await expect(select).toHaveValue("2");
+    await zoom.click();
+    await expect(viewer).toContainText("t=2.000");
+    expect(operations()).toEqual(["subscribe"]);
+    await socket.route.close();
+    await expect(viewer).toHaveCount(0);
+    await expect(zoom).toHaveCount(0);
+    await expect(sheet).toBeVisible();
   });
 
   test("TC-E2E-RV-012/014: camera starts off on re-entry and mobile controls stay reachable", async ({ appPage }) => {

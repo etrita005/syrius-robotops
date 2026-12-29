@@ -62,6 +62,7 @@ export interface ShapeCircle {
 }
 
 export interface RobotShapeData {
+  carrier?: { type: string; shape: string };
   id: string;
   polygons: Array<Array<[number, number]>>;
   circles: ShapeCircle[];
@@ -185,6 +186,4 @@ export interface MediaDecodeError {
   message: string;
 }
 
-export type MediaResult =
-  | { ok: true; image: DecodedImage }
-  | { ok: false; error: MediaDecodeError };
+export type MediaResult = { ok: true; image: DecodedImage } | { ok: false; error: MediaDecodeError };

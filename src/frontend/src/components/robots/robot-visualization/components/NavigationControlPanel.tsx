@@ -1,14 +1,77 @@
-import { useLayoutEffect, useRef } from "react";
-import type { NavigationMode, NavigationStatus } from "../../../../api/navigationApi.js";
+import { useLayoutEffect, useRef, useEffect, useState } from "react";
+import type { NavigationMode, NavigationStatus, SiteObject } from "../../../../api/navigationApi.js";
 import type { NavigationPanelModel } from "../hooks/useNavigationControl";
 import { useInlineStopAlert } from "../state/navigationAlerts";
 
 const modes: Record<NavigationMode, string> = { single: "Point to point", loop: "Loop", random: "Random" };
 
+function objectLabel(item: SiteObject) {
+  if (item.id === "builtin:empty") return "Empty · Unload or clear";
+  return (
+    item.name +
+    " · " +
+    (item.issue ??
+      (item.kind === "carrier"
+        ? item.perceptionWkt
+          ? "Dock + Lift"
+          : "Set carrier"
+        : item.kind === "charger"
+          ? "Dock to charge"
+          : item.kind))
+  );
+}
+export function retryLabel(s: NavigationStatus, now: number) {
+  if (s.state === "Retrying" && s.retryAt)
+    return `Retry ${s.attemptNumber} of ${s.retryCount} in ${Math.max(0, Math.ceil((s.retryAt - now) / 1000))} s`;
+  if (s.attemptNumber && s.retryCount != null) return `Attempt ${s.attemptNumber} of ${s.retryCount + 1}`;
+  return "";
+}
+function Attempts({ status: s }: { status: NavigationStatus }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    setNow(Date.now());
+    if (!s.retryAt) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [s.retryAt]);
+  const failures = s.failures ?? [];
+  const last = failures[failures.length - 1];
+  return (
+    <>
+      {s.attemptNumber && <small>{retryLabel(s, now)}</small>}
+      {s.arrivalObject && (
+        <span>
+          {s.state === "ApplyingCarrier" ? "Arrived · Applying" : "On arrival"} · {s.arrivalObject}
+        </span>
+      )}
+      {last && (
+        <div className={s.state === "Failed" ? "nav-risk" : "nav-diagnostic"}>
+          <span>
+            {last.stage === "arrival" ? "Arrived · Carrier write" : last.stage} · {last.source} {last.code}
+          </span>
+          <span>{last.message}</span>
+          {!last.retryable && s.state === "Failed" && <small>Not eligible for automatic retry.</small>}
+          {failures.length > 1 && (
+            <details>
+              <summary>View all {failures.length} attempts</summary>
+              {failures.map((f) => (
+                <div key={f.attemptNumber}>
+                  {f.attemptNumber} · {f.code} · {f.message}
+                </div>
+              ))}
+            </details>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function taskSummary(s: NavigationStatus) {
   return [
     s.mode && modes[s.mode],
     s.target?.name,
+    s.phase && s.phase !== "Navigate" ? s.phase : null,
     s.index && s.count ? `Point ${s.index} of ${s.count}` : null,
     s.round && s.rounds != null ? `Round ${s.round}${s.rounds ? ` of ${s.rounds}` : " (Continuous)"}` : null,
     s.pendingTarget && `Pending: ${s.pendingTarget.name}`,
@@ -21,6 +84,11 @@ export function NavigationControlPanel({ model }: { model: NavigationPanelModel 
   const { enabled, control, points, snapshot, mode, rounds, focusedId, checkedIds, status, startReason } = model;
   useInlineStopAlert(status);
   const checked = new Set(checkedIds);
+  const options = model.objects.map((item) => (
+    <option key={item.id} value={item.id}>
+      {objectLabel(item)}
+    </option>
+  ));
   const listRef = useRef<HTMLDivElement>(null);
   const target = points.find((point) => point.id === focusedId);
   useLayoutEffect(() => {
@@ -56,6 +124,14 @@ export function NavigationControlPanel({ model }: { model: NavigationPanelModel 
           <span />
         </button>
       </div>
+      {enabled && (
+        <small>Navigation continues after disconnect or page close. Turn Off or use Stop to end the task.</small>
+      )}
+      {!enabled && control.active && status?.state !== "Unconfirmed" && (
+        <small>
+          {status?.observer ? "Viewing another robot entry" : "Backend task"} · {status?.state}
+        </small>
+      )}
       {status?.state === "Unconfirmed" && (
         <div className="nav-risk" role="alert">
           <strong>{status.robotId} / Stop unconfirmed</strong>
@@ -77,7 +153,7 @@ export function NavigationControlPanel({ model }: { model: NavigationPanelModel 
             <span>
               {checked.size} / {points.length} checked
             </span>
-            <button type="button" data-testid="navigation-refresh" onClick={control.refresh}>
+            <button type="button" data-testid="navigation-refresh" disabled={model.binding} onClick={control.refresh}>
               Refresh
             </button>
           </div>
@@ -88,16 +164,30 @@ export function NavigationControlPanel({ model }: { model: NavigationPanelModel 
             <button type="button" onClick={() => select(true)}>
               Invert selection
             </button>
-            <small>X, Y (m)</small>
+            <small>Object on arrival</small>
           </div>
           {model.loading && <div role="status">Loading map points...</div>}
           {model.error && <div role="alert">{model.error}</div>}
           {snapshot?.warnings.map((warning, index) => (
             <div key={index}>{warning}</div>
           ))}
+          {snapshot?.orphanBindings?.map((link) => (
+            <div className="nav-line" key={link.pointId}>
+              <small>
+                {link.pointName} removed · {model.objects.find((o) => o.id === link.objectId)?.name}
+              </small>
+              <button
+                type="button"
+                disabled={model.binding || model.loading || model.stale}
+                onClick={() => void control.bind(link.pointId, null)}
+              >
+                Unlink
+              </button>
+            </div>
+          ))}
           {snapshot && !points.length && <div>No valid points.</div>}
           <div ref={listRef} className="nav-list" data-testid="navigation-list">
-            {points.map(({ id, name, x, y }) => (
+            {points.map(({ id, name, x, y, objectId, bindingInvalid }) => (
               <div key={id} data-testid={`navigation-point-${id}`} className={focusedId === id ? "is-focused" : ""}>
                 <input
                   type="checkbox"
@@ -113,9 +203,30 @@ export function NavigationControlPanel({ model }: { model: NavigationPanelModel 
                   <span title={name}>{name}</span>
                   {model.map.targetId === id && <strong>Target</strong>}
                   <small>
-                    {x.toFixed(2)}, {y.toFixed(2)}
+                    {x.toFixed(2)}, {y.toFixed(2)} m
                   </small>
                 </button>
+                {snapshot?.bindingsVersion && (
+                  <select
+                    aria-label={`On arrival at ${name}`}
+                    title={
+                      bindingInvalid
+                        ? "Point changed. Unlink or replace the object."
+                        : model.objects.find((o) => o.id === objectId)?.name
+                    }
+                    value={bindingInvalid ? "stale" : (objectId ?? "")}
+                    disabled={model.binding || model.loading || model.stale || !snapshot.canControl}
+                    onChange={(e) => void control.bind(id, e.target.value || null)}
+                  >
+                    {bindingInvalid && (
+                      <option value="stale" disabled>
+                        Point changed
+                      </option>
+                    )}
+                    <option value="">None · Keep current carrier</option>
+                    {options}
+                  </select>
+                )}
               </div>
             ))}
           </div>
@@ -168,21 +279,42 @@ export function NavigationControlPanel({ model }: { model: NavigationPanelModel 
             </div>
           )}
           {mode === "random" && <small>Visit each checked point once.</small>}
-          {snapshot?.sketchId && snapshot.canControl && status?.live && (
-            <label className="nav-confirm">
+          <div className="nav-line">
+            <label htmlFor="navigation-retries">Retries</label>
+            <div className="nav-rounds">
+              <button
+                type="button"
+                aria-label="Decrease retries"
+                disabled={Number(model.retries) <= 0}
+                onClick={() => control.edit({ retries: String(Number(model.retries) - 1) })}
+              >
+                −
+              </button>
               <input
-                type="checkbox"
-                data-testid="navigation-confirm-live"
-                checked={model.confirmed}
-                disabled={model.loading || model.submitting || model.stale || (control.active && !control.canStop)}
-                onChange={(event) => control.confirmLive(event.target.checked)}
+                id="navigation-retries"
+                data-testid="navigation-retries"
+                type="number"
+                min="0"
+                max="10"
+                step="1"
+                value={model.retries}
+                onChange={(e) => control.edit({ retries: e.target.value })}
               />
-              <span>
-                <strong>Live motion</strong> · I verified the robot, map and target. I have exclusive control, the area
-                is clear and the emergency stop is within reach.
-              </span>
-            </label>
+              <button
+                type="button"
+                aria-label="Increase retries"
+                disabled={Number(model.retries) >= 10}
+                onClick={() => control.edit({ retries: String(Number(model.retries) + 1) })}
+              >
+                +
+              </button>
+            </div>
+            <small>Navigation · 0 = off</small>
+          </div>
+          {snapshot?.points.some((p) => p.objectId && (mode === "single" ? p.id === focusedId : checked.has(p.id))) && (
+            <small>Dock and undock each allow 3 retries. Lift and unlift run once.</small>
           )}
+          {model.catalogError && <div role="alert">{model.catalogError}</div>}
           <button
             type="button"
             data-testid="navigation-start"
@@ -209,8 +341,23 @@ export function NavigationControlPanel({ model }: { model: NavigationPanelModel 
               Current task <strong>{status?.state ?? "Checking..."}</strong>
             </div>
             {status && <div>{status.state === "Idle" ? "No active task" : taskSummary(status)}</div>}
+            {status?.phase === "Verify departure" && <small>Checking distance from charger (&gt; 1.0 m)</small>}
             {status?.distanceRemaining != null && <small>{status.distanceRemaining.toFixed(2)} m remaining</small>}
-            {status?.reason && <div>{status.reason.replace(/_/g, " ")}</div>}
+            {status && status.state !== "Idle" && <Attempts status={status} />}
+            {status?.carrierWrite?.state === "accepted" && (
+              <button
+                type="button"
+                onClick={() => {
+                  control.showLibrary(true);
+                  requestAnimationFrame(() =>
+                    document.querySelector(".object-library")?.scrollIntoView({ block: "nearest" }),
+                  );
+                }}
+              >
+                {status.carrierWrite.name} accepted · Sync on next behavior · View carrier status
+              </button>
+            )}
+            {!status?.failures?.length && status?.reason && <div>{status.reason.replace(/_/g, " ")}</div>}
             {status?.errorCode && status.errorCode !== status.reason && <div>Error {status.errorCode}</div>}
             <button
               type="button"

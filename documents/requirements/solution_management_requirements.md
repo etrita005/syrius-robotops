@@ -574,7 +574,7 @@ TaskFlowEngine 持久化的 `user` 类型任务（Flow）数据 Schema：
 - 网格与列表操作区均提供相邻的 Diagnostics 和 robot_visualization 图标按钮；Diagnostics 保持现有浮窗行为。
 - 可视化页面自动带入当前机器人并连接；SSH 22 端口直接连接，非 22 端口由后端建立随页面会话关闭的 SSH 隧道。
 - 保留手动 Disconnect / Connect，取消 Saved Robots 和机器人身份持久化；详细功能、安全与生命周期要求见[robot_visualization 需求](robot_visualization_requirements.md)。
-- Inspector 可开启[导航控制](robot_navigation_requirements.md)。普通模式和模拟模式支持显式启动单点、循环和随机任务。真机须逐单确认现场条件，切换方案或机器人须撤销本页任务。
+- Inspector 可开启[导航控制](robot_navigation_requirements.md)。普通模式和模拟模式支持显式启动单点、循环和随机任务。无需逐单勾选，支持逐点重试和到点设置或清空载具。同级载具与设施栏使用跨方案共享库。切换方案或机器人保留已受理任务。回到原登记项可查看并停止，删除登记或更换设备须停止原任务。
 
 **FR-SOL-022**：系统应支持编辑机器人别名和地址。
 

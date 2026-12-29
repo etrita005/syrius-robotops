@@ -18,7 +18,7 @@ Solutions / <Solution name> / Robots / robot_visualization
 
 ## 2. 线框图索引
 
-新增 [Navigation control 七种状态](navigation/index.md)。原监视 WebSocket 保持只读；控制经独立后端接口工作。真机面板标记 Live robot，确认 Live motion 后才可手动启动。
+[Navigation control 的 19 种状态](navigation/index.md)和同级[载具与设施的 7 种状态](carriers-and-facilities/index.md)。监视 WebSocket 保持只读。真机面板保留 Live robot，手动启动。退出页面后由后台执行原任务。再次进入显示原进度和停止入口，覆盖导航、装卸与充电阶段。
 
 | 文件 | 场景 |
 | --- | --- |
@@ -89,11 +89,17 @@ Direct 页面显示 `Tunnel: Not required`，不显示 Local endpoint；实际�
 
 - **左栏（桌面约 300 px）**：顶部为 `Robot Connection`，下方为可滚动的 LayerPanel。连接区是左栏面板，不是悬浮窗，也不占据中央画布。
 - **中央栏**：`Live operations` / 当前机器人摘要、MainView 和底部 Images。MainView 顶部提供 Fit、Robot、Follow、缩放、Rotate L/R、Grid、Axes、Measure、Screenshot；Three.js 画布显示地图、机器人轮廓、位姿、路径、CSpace、激光和 Marker 等。
-- **右栏 Inspector（桌面约 344 px）**：Robot State、Path Properties、Sensors、Other Robots、Topics/Stats 和 Map/Mapping Markers 等既有详情。
+- **右栏 Inspector（桌面约 344 px）**：Robot State、Navigation control、Carriers & facilities、Path Properties、Sensors、Other Robots、Topics/Stats 和 Map/Mapping Markers 等既有详情。
 - 图层设置、四路激光单选、Images 默认不订阅和各路图像独立开关/解码节流保持参考工具原状。
 - `Realtime Map`、`Global CSpace`、`Local CSpace` 默认不勾选，也不发送对应 Topic 订阅；用户手动勾选后才显示并订阅。
 
 RobotOps 的页面外壳不得与参考工具的 `100vh`、全局 Carbon 覆盖或通用 CSS 类直接叠加。样式必须按 `robot-visualization` 命名空间或 CSS Modules 隔离，高度使用 RobotOps 主内容区的可用高度。
+
+### 4.4 Imagery 实时放大
+
+[图像入口与实时浮窗](imagery/index.md)覆盖桌面三路画面和移动端的 Panels → Imagery。Camera、Top camera 和 Depth 在收到有效帧后显示右上角放大图标。点击画面或图标、聚焦后按 Enter 或 Space 均可打开。帧率选择器与开关保持独立，不触发放大。 窄卡片优先显示来源、放大入口、帧率选择和开关。卡片宽度 ≤ 250 px 时隐藏通道编号，≤ 204 px 时隐藏有效画面的尺寸和编码，≤ 156 px 时隐藏时间戳与实测频率。浮窗保留完整帧信息。
+
+浮窗居中，图像按原比例完整显示在标题和底栏之间。顶部显示来源、原图尺寸、编码及关闭按钮。底栏显示帧时间戳、实测频率和当前帧率档位。任务允许停止时保留 Stop navigation。关闭按钮和 Esc 恢复缩略图焦点，窄屏不会连带关闭 Imagery。数据失效时清除画面并关闭浮窗。
 
 ## 5. 页面状态与反馈
 

@@ -1,3 +1,4 @@
+import { SiteObjects } from './siteObjects.js';
 import { LRUCache } from 'lru-cache';
 import { join } from 'node:path';
 import { SSH_PASSWORD, SSH_USERNAME } from '../../config.js';
@@ -32,8 +33,12 @@ export class NavigationService {
   private readonly store: PendingStore;
   private readonly closed = new Set<string>();
   private shuttingDown = false;
+  readonly catalog: SiteObjects;
 
   constructor(private readonly options: Options) {
+    this.catalog = new SiteObjects(
+      options.directory && (options.mock ? join(options.directory, 'navigation-mock') : options.directory),
+    );
     this.store = new PendingStore(
       options.directory && join(options.directory, options.mock ? 'navigation-mock' : 'navigation-live'),
     );
@@ -70,6 +75,7 @@ export class NavigationService {
       mock ? device.random : undefined,
       undefined,
       this.devices.get(key)?.controller.status(scope).revision,
+      this.catalog,
     );
     this.devices.set(key, { controller, scopes });
     return controller;
@@ -102,7 +108,8 @@ export class NavigationService {
   async points(scope: Scope, sketchId?: string, visual?: string) {
     if (this.mock) {
       const controller = await this.resolve(scope);
-      return { ...(await controller.points()), simulated: true };
+      const result = await controller.points();
+      return { ...result, ...this.catalog.bound(scope, controller.currentSnapshot!), simulated: true };
     }
     const connection = await this.connection(scope);
     if (!sketchId?.trim() || sketchId.includes(',')) throw new NavigationError(503, 'MAP_UNVERIFIED');
@@ -132,8 +139,8 @@ export class NavigationService {
         snapshot,
       };
       const controller = this.devices.get(key)?.controller;
-      if (controller?.ownsView(scope, visual!)) controller.inspectPoints(snapshot);
-      return { ...result, canControl: true, reason: null };
+      if (controller?.ownsScope(scope)) controller.inspectPoints(snapshot);
+      return { ...result, ...this.catalog.bound(scope, snapshot), canControl: true, reason: null };
     } catch (error) {
       if (error instanceof NavigationError) throw error;
       throw new NavigationError(503, 'POINTS_REFRESH_FAILED');
@@ -171,8 +178,6 @@ export class NavigationService {
   closePage(scope: Scope, page: string) {
     this.pages.delete(pageKey(scope, page));
     this.closed.add(pageKey(scope, page));
-    for (const entry of this.devices.values())
-      if (entry.scopes.has(JSON.stringify(scope))) entry.controller.revoke(scope, page);
   }
   create(controller: NavigationController, scope: Scope, body: Body) {
     if (this.shuttingDown) throw new NavigationError(503, 'SHUTDOWN');
@@ -185,12 +190,45 @@ export class NavigationService {
     }
     if (this.mock) return controller.command(scope, 'tasks', body);
     const visual = body.visualizationPageInstanceId;
-    if (typeof visual !== 'string' || body.confirmLiveMotion !== true)
-      throw new NavigationError(403, 'LIVE_CONFIRMATION_REQUIRED');
+    if (typeof visual !== 'string') throw new NavigationError(403, 'VISUALIZATION_REQUIRED');
     const page = this.pages.get(pageKey(scope, visual));
     if (!page || page.key !== controller.key) throw new NavigationError(403, 'VISUALIZATION_REQUIRED');
     if (!page.approval) throw new NavigationError(409, 'POINTS_STALE');
     return controller.command(scope, 'tasks', body, page.approval);
+  }
+  private objectInUse(id: string) {
+    return [...this.devices.values()].some((entry) => entry.controller.uses(id));
+  }
+  updateObject(id: string, body: Body) {
+    return this.catalog.update(id, body, this.objectInUse(id));
+  }
+  removeObject(id: string, revision: string | undefined) {
+    this.catalog.remove(id, revision, this.objectInUse(id));
+  }
+  private registered(scope: Scope, controller: NavigationController, body: Body) {
+    if (this.mock) return;
+    const visual = body.visualizationPageInstanceId;
+    const page = typeof visual === 'string' ? this.pages.get(pageKey(scope, visual)) : undefined;
+    if (!page || page.key !== controller.key || this.shuttingDown)
+      throw new NavigationError(403, 'VISUALIZATION_REQUIRED');
+    return page;
+  }
+  async bind(scope: Scope, id: string, body: Body) {
+    const controller = await this.resolve(scope);
+    const page = this.registered(scope, controller, body);
+    const snapshot = this.mock ? controller.currentSnapshot : page?.approval?.snapshot;
+    if (!snapshot) throw new NavigationError(409, 'POINTS_STALE');
+    return this.catalog.bind(scope, snapshot, id, body);
+  }
+  async carrier(scope: Scope, body: Body) {
+    const controller = await this.resolve(scope);
+    const page = this.registered(scope, controller, body);
+    return controller.manualCarrier(
+      scope,
+      body,
+      page?.identity,
+      () => !this.shuttingDown && this.registered(scope, controller, body) === page,
+    );
   }
   verify(scope: Scope, taskId: unknown) {
     // A removed/reassigned robot must never redirect a stop to its new address.
@@ -207,10 +245,13 @@ export class NavigationService {
     }
     throw new NavigationError(409, 'TASK_CONFLICT');
   }
-  closeSolution(solutionId: string, robotId?: string) {
+  detachSolution(solutionId: string, robotId?: string) {
     for (const [key, page] of this.pages) {
       if (page.solutionId === solutionId && (!robotId || page.robotId === robotId)) this.pages.delete(key);
     }
+  }
+  closeSolution(solutionId: string, robotId?: string) {
+    this.detachSolution(solutionId, robotId);
     for (const { controller } of this.devices.values()) {
       const owner = controller.owner;
       if (owner?.solutionId === solutionId && (!robotId || owner.robotId === robotId))
@@ -256,6 +297,7 @@ export class NavigationService {
       const simulator = new Simulator(controller.key, scenario, random === undefined ? Math.random : () => random);
       controller.dispose();
       this.store.clear(controller.key);
+      this.catalog.resetDevice(controller.key);
       controller = this.install(controller.key, scope, simulator);
       this.options.broadcast(controller.status(scope));
     } else if (action === 'map') {
@@ -273,7 +315,16 @@ export class NavigationService {
     } else if (action === 'confirm-stop' || action === 'result') {
       const code = action === 'confirm-stop' ? 1 : body.errorCode;
       if (typeof code !== 'number' || !Number.isInteger(code)) throw new NavigationError(422, 'INVALID_RESULT');
-      device.result(code, typeof body.behaviorId === 'string' ? body.behaviorId : device.current);
+      device.result(
+        code,
+        typeof body.behaviorId === 'string' ? body.behaviorId : device.current,
+        typeof body.message === 'string' ? body.message : undefined,
+      );
+    } else if (
+      action === 'carrier' &&
+      (body.outcome === 'accept' || body.outcome === 'reject' || body.outcome === 'unknown')
+    ) {
+      device.carrierResult = body.outcome;
     } else throw new NavigationError(404, 'NOT_FOUND');
     return controller.status(scope);
   }
