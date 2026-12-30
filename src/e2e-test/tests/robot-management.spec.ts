@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "../fixtures/test-fixture.js";
 import {
   createSolutionViaAPI,
@@ -206,49 +207,42 @@ test.describe("Robot Management", () => {
     }
   });
 
-  test("TC-E2E-ROB-010: Single shared SSE connection with multiple robots", async ({
-    appPage,
-  }) => {
-    const sseRequests: string[] = [];
-    const onRequest = (req: { url: () => string }) => {
-      if (req.url().includes("/api/sse")) sseRequests.push(req.url());
-    };
-    appPage.on("request", onRequest);
-
-    await openSolutionInWorkspace(appPage, "Robot Test Solution");
-    await clickSidebarTab(appPage, "Robots");
-
-    for (const address of ["192.168.1.101", "10.0.0.50"]) {
-      await expect(appPage.getByText(address).first()).toBeVisible({ timeout: 5000 });
+  async function checkSharedSse(page: Page, apiURL: string, addresses: string[], afterLoad?: () => Promise<void>) {
+    const name = "Shared SSE Solution";
+    const { id } = await createSolutionViaAPI(apiURL, name);
+    try {
+      for (const address of addresses) await addRobotViaAPI(apiURL, id, address);
+      let requests = 0;
+      // Navigation alerts subscribe on app startup, before the Robots tab opens.
+      page.on("request", (request) => {
+        if (new URL(request.url()).pathname === "/api/sse") requests++;
+      });
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await openSolutionInWorkspace(page, name);
+      await clickSidebarTab(page, "Robots");
+      for (const address of addresses) await expect(page.getByText(`${address}:22`)).toBeVisible();
+      expect(requests).toBe(1);
+      if (afterLoad) {
+        await afterLoad();
+        expect(requests).toBe(1);
+      }
+    } finally {
+      await deleteSolutionViaAPI(apiURL, id);
     }
-    await appPage.waitForTimeout(500);
+  }
 
-    expect(sseRequests.length).toBe(1);
+  test("TC-E2E-ROB-010: Single shared SSE connection with multiple robots", async ({ page, apiURL }) => {
+    await checkSharedSse(page, apiURL, ["192.0.2.21", "192.0.2.22", "192.0.2.23", "192.0.2.24"]);
   });
 
-  test("TC-E2E-ROB-011: SSE connection count unchanged after adding robot", async ({
-    appPage,
-  }) => {
-    const sseRequests: string[] = [];
-    const onRequest = (req: { url: () => string }) => {
-      if (req.url().includes("/api/sse")) sseRequests.push(req.url());
-    };
-    appPage.on("request", onRequest);
-
-    await openSolutionInWorkspace(appPage, "Robot Test Solution");
-    await clickSidebarTab(appPage, "Robots");
-
-    await appPage.getByRole("button", { name: "Add Robot" }).click();
-    const modal = appPage.getByRole("dialog", { name: "Add Robot" });
-    await expect(modal).toBeVisible();
-
-    await modal.locator("input").first().fill("10.0.0.99");
-    await modal.getByRole("button", { name: "Add" }).click();
-    await appPage.waitForTimeout(500);
-
-    await expect(appPage.getByText("10.0.0.99")).toBeVisible({ timeout: 5000 });
-
-    expect(sseRequests.length).toBe(1);
+  test("TC-E2E-ROB-011: SSE connection count unchanged after adding robot", async ({ page, apiURL }) => {
+    await checkSharedSse(page, apiURL, ["192.0.2.25"], async () => {
+      await page.getByRole("button", { name: "Add Robot" }).click();
+      const modal = page.getByRole("dialog", { name: "Add Robot" });
+      await modal.locator("input").first().fill("192.0.2.26");
+      await modal.getByRole("button", { name: "Add" }).click();
+      await expect(page.getByText("192.0.2.26:22")).toBeVisible();
+    });
   });
 
   test("TC-E2E-ROB-012: Alias sort button cycles none/asc/desc in list view", async ({

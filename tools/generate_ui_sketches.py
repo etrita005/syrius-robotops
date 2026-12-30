@@ -1,14 +1,25 @@
 """
 generate_ui_sketches.py
 Quickly produce PNG wireframe sketches for key RobotOps Studio screens.
-Uses Pillow only; no external UI framework needed.
+Uses Pillow for wireframes and the workspace Playwright installation for mapping.
 
-Run:  python tools/generate_ui_sketches.py [--robot-visualization]
+Run:  python tools/generate_ui_sketches.py [--robot-visualization | --robot-mapping]
 Output: documents/ui-ux/{module}/*.png
 """
 
 import os
+import subprocess
 import sys
+
+if __name__ == "__main__" and sys.argv[1:] == ["--robot-mapping"]:
+    workspace = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+    subprocess.run(
+        ["node", "--import", "tsx", "scripts/robot-mapping/render.tsx"],
+        cwd=workspace,
+        check=True,
+    )
+    raise SystemExit(0)
+
 from PIL import Image, ImageDraw, ImageFont
 
 BASE_DIR = os.path.join(os.path.dirname(__file__), "..", "documents", "ui-ux")
@@ -529,6 +540,7 @@ def draw_robot_visualization_page(filename, alias, address, ssh_port, things_id,
     if things_id:
         title += f" · ThingId: {things_id}"
     draw.text((244, 134), title, fill="#161616", font=FONT_LG)
+    draw.text((1456, 144), "Back to Robots   ←", fill="#0f62fe", font=FONT_MD, anchor="rm")
 
     connected = ws_status == "CONNECTED"
     tunneled = transport == "SSH tunnel"
@@ -785,7 +797,8 @@ def draw_navigation_inspector(draw, state):
     phase = phases.get(state)
     enabled = not library and state not in ("off", "unconfirmed", "background")
     live = phase or state in ("live", "binding", "retry", "failed", "applying", "completed")
-    running = phase or state in ("loop", "stopping", "retry", "applying")
+    running = phase or state in ("loop", "stopping", "retry", "applying", "points_hidden")
+    show_points = state != "points_hidden"
     stopping = state == "stopping"
     selected = {0, 1, 3} if running or state in ("random", "failed", "completed") else set()
     focus = phase[0] if phase else 2 if stopping else 1
@@ -816,12 +829,11 @@ def draw_navigation_inspector(draw, state):
     label(556, 208, "2D   /   map · AGV-01   /   192.168.1.101:10081", muted, 12)
     rect(985, 180, 110, 35, white)
     label(1084, 199, "Imagery 0 on", muted, 12, "rm")
-    label(1456, 144, "←   Back to Robots", blue, 14, "rm")
     rect(550, 707, 540, 34, "#f8f9fa")
     rect(564, 722, 84, 2, muted)
     label(658, 723, "2 m", muted, 12)
     label(1080, 723, "Global Map   /   M2     ·     Marker  +", muted, 12, "rm")
-    if enabled:
+    if enabled and show_points:
         for i, (name, x, y) in enumerate(points):
             target = running and i == active_point
             hover = state == "hover" and i == 2
@@ -906,14 +918,25 @@ def draw_navigation_inspector(draw, state):
             y += 92
         return
 
-    label(1132, 312, f"Map points    {len(selected)} / 6 checked")
-    label(1444, 312, "Refresh", blue, 13, "rm")
-    label(1132, 340, "Select all", blue)
-    label(1210, 340, "Invert selection", blue)
-    label(1430, 340, "Object on arrival", muted, 12, "rm")
+    label(1132, 302, f"Map points    {len(selected)} / 6 checked")
+    label(1444, 302, "Refresh", blue, 13, "rm")
+    label(1396, 326, "Show points on map", muted, 13, "rm")
+    draw.rounded_rectangle((1404, 315, 1444, 337), radius=11,
+                           fill="#198038" if show_points else "#6f6f6f")
+    thumb = 1433 if show_points else 1415
+    draw.ellipse((thumb-8, 318, thumb+8, 334), fill=white)
+    rect(1132, 318, 16, 16, blue if selected else white, blue if selected else muted)
+    if selected:
+        if len(selected) == len(points):
+            draw.line((1135, 326, 1139, 330, 1145, 322), fill=white, width=2)
+        else:
+            draw.line((1136, 326, 1144, 326), fill=white, width=2)
+    label(1156, 326, "Select all")
+    label(1145, 350, "Point", muted, 12)
+    label(1293, 350, "Object on arrival", muted, 12)
     bindings = ["charger", "Bay cart", "None", "Empty", "Gate 02"]
     for i, (name, _, _) in enumerate(points[:5]):
-        y = 358+40*i
+        y = 366+40*i
         rect(1132, y, 312, 39, "#edf5ff" if focus == i else "#f4f4f4")
         if focus == i:
             rect(1132, y, 3, 39, blue)
@@ -927,10 +950,10 @@ def draw_navigation_inspector(draw, state):
         rect(1293, y+4, 137, 32, white, blue if state == "binding" and i == 1 else border)
         label(1302, y+20, bindings[i], muted if bindings[i] == "None" else ink, 12)
         draw.line((1411, y+18, 1416, y+23, 1421, y+18), fill=ink, width=1)
-    rect(1439, 358, 5, 166, "#8d8d8d")
+    rect(1439, 366, 5, 166, "#8d8d8d")
     label(1132, 578, "Create task", ink, 14)
     label(1444, 578, "Next plan" if running else "From current pose", muted, 12, "rm")
-    loop = phase or state in ("loop", "retry", "failed", "applying", "completed")
+    loop = phase or state in ("loop", "retry", "failed", "applying", "completed", "points_hidden")
     for i, mode in enumerate(["Point to point", "Loop", "Random"]):
         active = i == (1 if loop else 2 if state == "random" else 0)
         rect(1132+104*i, 596, 103, 32, "#393939" if active else "#e8e8e8")
@@ -954,7 +977,8 @@ def draw_navigation_inspector(draw, state):
     failed = state == "failed"
     waiting = state == "retry"
     status = {"stopping": "Stopping", "retry": "Retrying", "applying": "Setting carrier",
-              "failed": "Failed", "completed": "Completed", "loop": "Running"}.get(state, "Idle")
+              "failed": "Failed", "completed": "Completed", "loop": "Running",
+              "points_hidden": "Running"}.get(state, "Idle")
     if phase:
         status = phase[1]
     rect(1117, 750, 342, 139, "#fff1f1" if failed else "#fff8e1" if waiting else "#f4f4f4")
@@ -1201,7 +1225,7 @@ def draw_object_dialog(img, state):
 def page_robot_navigation():
     states = ("off", "hover", "loop", "stopping", "unconfirmed", "random", "live",
               "binding", "retry", "failed", "applying", "completed", "background",
-              "dock", "lift", "unlift", "undock", "charge", "depart")
+              "dock", "lift", "unlift", "undock", "charge", "depart", "points_hidden")
     for group in (states, LIBRARY_STATES):
         for i, state in enumerate(group, 1):
             draw_robot_visualization_page(f"{i:02d}_{state}.png", "AGV-01", "192.168.1.101", 22,
@@ -1245,7 +1269,7 @@ def page_robot_visualization_mobile():
     draw.text((12, 167), "192.168.1.102 / SSH: 10053 / WS: 10081", fill="#525252", font=FONT_SM)
     draw.text((12, 188), "ThingId: M000000000002", fill="#525252", font=FONT_SM)
     draw_button(draw, (12, 208, 96, 251), "Panels", bg="#e8e8e8", font=FONT_SM)
-    draw_button(draw, (104, 208, 240, 251), "Back to Robots", bg="#e8e8e8", font=FONT_SM)
+    draw.text((302, 229), "Back to Robots   ←", fill="#0f62fe", font=FONT_MD, anchor="rm")
     draw.text((12, 272), "Live operations", fill="#161616", font=FONT_MD)
     draw.text((213, 274), "Read only", fill="#525252", font=FONT_SM)
     draw.rectangle((12, 304, 308, 548), fill="white", outline="#c6c6c6")

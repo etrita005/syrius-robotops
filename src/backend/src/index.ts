@@ -12,6 +12,10 @@ import { createSolutionRoutes } from "./routes/solutionRoutes.js";
 import { createRobotRoutes } from "./routes/robotRoutes.js";
 import { createRobotVisualizationRoutes, isVisualizationSessionPath } from "./routes/robotVisualizationRoutes.js";
 import { RobotVisualizationService } from "./services/robotVisualizationService.js";
+import { MappingService } from "./services/mapping/service.js";
+import { MockDevice } from "./services/mapping/mock.js";
+import { SshDevice, toolsBundle } from "./services/mapping/ssh.js";
+import { mappingRoutes } from "./routes/mappingRoutes.js";
 import { NavigationService } from "./services/navigation/service.js";
 import { createNavigationRoutes } from "./routes/navigationRoutes.js";
 import { SshTunnelManager, type TunnelManager } from "./services/sshTunnelManager.js";
@@ -169,6 +173,11 @@ async function main(): Promise<void> {
     log.warn({ staticRoot: runtimePaths.staticRoot }, "Static assets not found, running in API-only mode");
   }
   if (cliOverrides.healthCheck) {
+    if (isPkgRuntime()) {
+      if (!staticAssetService.hasAsset("index.html") || !(await staticAssetService.readIndexHtml()).length)
+        throw new Error("Missing packaged frontend");
+    }
+    toolsBundle();
     log.info({ staticRoot: runtimePaths.staticRoot }, "Health check passed");
     process.exit(0);
   }
@@ -297,6 +306,24 @@ async function main(): Promise<void> {
     verifyHost: verifyVisualizationHost,
     broadcast: (status) => sseManager.broadcast("navigation.status", status),
   });
+  const mapping = new MappingService({
+    mock: config.runtime.mock,
+    directory: config.database.path + (config.runtime.mock ? ".mock-mapping" : ".mapping"),
+    device: config.runtime.mock ? new MockDevice() : new SshDevice(verifyVisualizationHost),
+    knownRobots: () => robotService.knownRobotEndpoints(),
+    lock: key => navigation.blocksMapping(key) || taskFlowEngine.blocksMapping(key) || robotPowerService.pending.has(key),
+    notify: event => sseManager.broadcast("mapping.status", event),
+  });
+  mapping.monitor();
+  navigation.mappingActive = key => mapping.locked(key);
+  robotPowerService.guard = taskFlowEngine.guardRobotWrite = key => {
+    if (mapping.locked(key)) throw new AppError("MAPPING_ACTIVE", "Exit mapping before changing the robot.", 409);
+  };
+  solutionService.guardRemoval = robotService.guardIdentity = (solutionId, robotId?) => {
+    try { mapping.assertMutable(solutionId, robotId); }
+    catch { throw new AppError("MAPPING_ACTIVE", "Exit mapping before changing the target.", 409); }
+  };
+  const mappingTransport = new RobotVisualizationService(robotService, tunnelManager, undefined, undefined, "mapping:");
   const robotVisualizationService = new RobotVisualizationService(
     robotService,
     tunnelManager,
@@ -330,7 +357,7 @@ async function main(): Promise<void> {
 
   const defaultCors = cors();
   app.use("*", (c, next) =>
-    isVisualizationSessionPath(c.req.path) || c.req.path.includes("/navigation/") || c.req.path.startsWith("/api/site-objects")
+    isVisualizationSessionPath(c.req.path) || c.req.path.includes("/mapping/") || c.req.path.includes("/navigation/") || c.req.path.startsWith("/api/site-objects")
       ? next()
       : defaultCors(c, next),
   );
@@ -352,6 +379,7 @@ async function main(): Promise<void> {
   let shutdown: Promise<void> | undefined;
   const notifyShutdown = (reason: string): Promise<void> => {
     return shutdown ??= Promise.all([
+      mapping.close(),
       navigation.shutdown(),
       tunnelManager.closeAll(reason).catch(() => { log.warn({ reason }, "Visualization tunnel shutdown cleanup failed"); }),
     ]).then(() => undefined);
@@ -386,6 +414,8 @@ async function main(): Promise<void> {
     "/api/solutions/:solutionId/robots",
     createRobotVisualizationRoutes(robotVisualizationService, getNodePeerAddress)
   );
+  app.route("/api/solutions/:solutionId/robots", createRobotVisualizationRoutes(mappingTransport, getNodePeerAddress, "mapping"));
+  app.route("/api/solutions/:solutionId/robots", mappingRoutes(mapping, robotService, getNodePeerAddress));
   app.route("/api/memstore", createMemStoreRoutes(memStoreInstance));
   app.route("/api/sse", createSseRoutes(sseManager));
 

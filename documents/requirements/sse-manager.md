@@ -2,14 +2,9 @@
 
 ## 1. Background and Objectives
 
-### 1.1 Current Status
+### 1.1 Background
 
-The backend currently maintains two independent SSE (Server-Sent Events) managers:
-
-- `MemStoreSseManager` (`src/backend/src/memStore/sseManager.ts`): Manages in-memory callback-based subscriptions for MemStore cache updates. Exposed via `/api/sse?key=` endpoint.
-- `SseManager` (`src/backend/src/services/taskFlowEngine/sseManager.ts`): Manages HTTP SSE client connections (`ReadableStreamDefaultController`) for TaskFlowEngine events. Exposed via `/api/flows/events` endpoint.
-
-The frontend must maintain two separate `EventSource` connections, and the event formats are inconsistent.
+Earlier versions used separate MemStore and TaskFlowEngine streams. Studio now shares `GET /api/sse` across robot monitoring, task flows, mapping and navigation. The browser may stop retrying after an HTTP error, or a proxy may keep the browser connection open after a backend restart. Either failure can prevent the frontend from learning the new backend identity.
 
 ### 1.2 Objective
 
@@ -17,15 +12,15 @@ Design and implement a single, consolidated **SSE Manager** as the sole backend-
 
 ### 1.3 Scope
 
-This requirement covers:
 - The SSE Manager module itself
 - Integration with MemStore / RobotService (cache events)
 - Integration with TaskFlowEngine (flow lifecycle events)
 - Unified HTTP SSE endpoint design
 - Message envelope standardization
 - Connection lifecycle event handler interface for business modules
+- Frontend connection sharing, heartbeat monitoring, recovery and detection of a new backend instance
 
-This requirement does **not** cover frontend consumption logic, which remains the responsibility of the frontend application.
+The [navigation requirements](robot_navigation_requirements.md) define which alerts to retain or clear.
 
 ---
 
@@ -74,7 +69,7 @@ This requirement does **not** cover frontend consumption logic, which remains th
 
 ### FR-SSE-006: Standardized Message Envelope
 
-- Every SSE event sent to the frontend must be wrapped in a standardized envelope.
+- All business events use the standard envelope. The route sends `connected` and `ping` as plain JSON.
 - Envelope structure:
   ```typescript
   interface ServerEvent<T = unknown> {
@@ -102,7 +97,8 @@ This requirement does **not** cover frontend consumption logic, which remains th
 ### FR-SSE-009: Heartbeat (Ping) Support
 
 - The unified SSE endpoint must support periodic heartbeat (ping) messages to keep connections alive and detect zombie connections.
-- The ping interval is configurable at the route level (default: 30 seconds).
+- The route sends `connected` before any initial business snapshots. It includes a new `clientId` per connection, the backend `instanceId` shared by all connections to that process, and `heartbeatMs`.
+- The ping interval is configurable at the route level and defaults to 5 seconds.
 - Ping events should use the `ping` event name (SSE protocol level), with payload `{ type: "ping" }`.
 
 ### FR-SSE-010: Connection Lifecycle Event Handler Interface
@@ -143,9 +139,12 @@ This requirement does **not** cover frontend consumption logic, which remains th
 ### FR-SSE-013: Single Shared Frontend Connection
 
 - The frontend must consume all SSE events through a **single** `EventSource` connected to the unified endpoint `GET /api/sse`.
-- Consumers subscribe by event name (TaskFlow events) or by memstore key (MemStore events); the shared connection dispatches events to the matching subscribers.
+- Consumers subscribe by event name for task flows, mapping and navigation or by MemStore key for individual robot updates.
 - The connection is opened on the first subscription and closed when the last subscription is released (reference counting).
-- No frontend code may create more than one `EventSource` at the application level; connection count must be independent of the number of robots or tasks displayed.
+- At most one `EventSource` may be active for the application, independent of the number of robots or tasks displayed.
+- While subscribers remain, recover automatically from a missing handshake, three missed heartbeat intervals, and a closed stream including HTTP 500. Preserve browser retries for a recoverable disconnect. Cancel outstanding timers and retries when the last subscriber leaves.
+- Each subscription owns one release operation. Repeated cleanup or a failing callback must leave other subscribers active. Task flow consumers receive only `task-flow-engine/*` events. Navigation consumes `navigation.status` only after the handshake.
+- Treat a change between two valid backend instance IDs as a restart. A timeout, transport error, browser open event or new client ID alone must preserve unresolved navigation alerts.
 
 ---
 

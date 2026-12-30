@@ -69,6 +69,12 @@ syrius-robotops/
 - Install dependencies: `npm install` (from `src/` directory)
 - Install e2e browsers: `npm run test:e2e:install` (from `src/`)
 
+### All-platform packaging
+
+- Run `npm --prefix src run package:all` from the repository root.
+- Deliver all six executables in `release/robotops-studio/`. The targets are Windows x64, macOS Intel, macOS Apple Silicon, Linux x64, Linux x64 static and Linux ARM64. The delivery directory also contains the example configuration and binary SHA-256 checksums.
+- Use `release/.robotops-studio-build/` to stage raw pkg output. During release verification, launch an executable from the current delivery and check the affected workflow in its embedded UI.
+
 ### Backend
 
 - Development mode: `cd src/backend && npx tsx src/index.ts`

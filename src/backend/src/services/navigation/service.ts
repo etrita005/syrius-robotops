@@ -27,6 +27,10 @@ const endpoint = (address: string, port: number) => JSON.stringify([address.toLo
 const pageKey = (scope: Scope, page: string) => JSON.stringify([scope.solutionId, scope.robotId, page.toLowerCase()]);
 
 export class NavigationService {
+  mappingActive?: (key: string) => boolean;
+  blocksMapping(key: string) {
+    return this.devices.get(key)?.controller.blocksMapping ?? false;
+  }
   private readonly pages = new LRUCache<string, Page>({ max: 128 });
   private readonly devices = new Map<string, Entry>();
   private readonly closed = new Set<string>();
@@ -161,6 +165,7 @@ export class NavigationService {
   }
   create(controller: NavigationController, scope: Scope, body: Body) {
     if (this.shuttingDown) throw new NavigationError(503, 'SHUTDOWN');
+    if (this.mappingActive?.(controller.key)) throw new NavigationError(409, 'MAPPING_ACTIVE');
     for (const page of [body.pageInstanceId, body.visualizationPageInstanceId]) {
       if (
         typeof page === 'string' &&
@@ -203,6 +208,7 @@ export class NavigationService {
   async carrier(scope: Scope, body: Body) {
     const controller = await this.resolve(scope);
     const page = this.registered(scope, controller, body);
+    if (this.mappingActive?.(controller.key)) throw new NavigationError(409, 'MAPPING_ACTIVE');
     return controller.manualCarrier(
       scope,
       body,

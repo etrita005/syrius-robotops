@@ -8,11 +8,13 @@ import { TaskFlowEngine } from "./services/taskFlowEngine/taskFlowEngine.js";
 // Side-effect import: registers BaseTask test cases under node:test.
 import "./baseTask.test.js";
 import "./robotVisualization.test.js";
+import "./mapping.test.js";
 import "./navigation.test.js";
 import "./navigation/live.test.js";
 import type { FlowRecord, FlowSummary, FlowType, TaskState } from "./services/taskFlowEngine/taskFlowEngine.js";
 import { ResolverRegistry } from "./services/taskFlowEngine/resolverRegistry.js";
 import { SseManager } from "./services/sseManager.js";
+import { createSseRoutes } from "./routes/sseRoutes.js";
 import type { ISseManagerEventHandler } from "./services/sseManager.js";
 import { createTaskFlowRoutes } from "./routes/taskFlowRoutes.js";
 import type { ObjectStoreResource } from "./services/objectStore.js";
@@ -2539,6 +2541,54 @@ describe("SSH wait tasks", () => {
       }),
       /Timed out waiting for SSH connected/
     );
+  });
+});
+
+describe("SSE connection lifecycle", () => {
+  it("TC-SSE-018: announce the instance before snapshots and change it only on restart", async () => {
+    const manager = new SseManager();
+    manager.registerHandler({
+      onClientConnected(sse, id) {
+        sse.sendToClient(id, "memstore/entry-current", { key: "robot" });
+      },
+      onClientDisconnected() {},
+    });
+    const connect = async (app: Hono) => {
+      const reader = (await app.request("/")).body!.getReader();
+      const decoder = new TextDecoder();
+      try {
+        const first = decoder.decode((await reader.read()).value);
+        assert.match(first, /^event: connected\ndata: /);
+        const hello = JSON.parse(first.split("data: ")[1]);
+        assert.ok(hello.instanceId && hello.clientId);
+        assert.equal(hello.heartbeatMs, 5000);
+        assert.match(decoder.decode((await reader.read()).value), /^event: memstore\/entry-current/);
+        return hello;
+      } finally {
+        await reader.cancel();
+        assert.equal(manager.getClientCount(), 0);
+      }
+    };
+    const app = createSseRoutes(manager);
+    const first = await connect(app);
+    const second = await connect(app);
+    assert.equal(second.instanceId, first.instanceId);
+    assert.notEqual(second.clientId, first.clientId);
+    assert.notEqual((await connect(createSseRoutes(manager))).instanceId, first.instanceId);
+  });
+
+  it("TC-SSE-020: send periodic pings at the announced interval", { timeout: 2000 }, async () => {
+    const app = createSseRoutes(new SseManager(), 10);
+    const reader = (await app.request("/")).body!.getReader();
+    const decoder = new TextDecoder();
+    try {
+      assert.match(decoder.decode((await reader.read()).value), /"heartbeatMs":10/);
+      for (let i = 0; i < 2; i++) {
+        assert.equal(decoder.decode((await reader.read()).value), 'event: ping\ndata: {"type":"ping"}\n\n');
+      }
+    } finally {
+      await reader.cancel();
+    }
   });
 });
 

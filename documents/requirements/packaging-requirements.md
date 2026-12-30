@@ -60,11 +60,11 @@
 
 | 平台 | 架构 | 产物示例 |
 |------|------|----------|
-| Windows | amd64 | `robotops-studio-windows-amd64.exe` |
-| macOS | amd64（Intel） | `robotops-studio-macos-amd64` |
+| Windows | amd64 | `robotops-studio-win.exe` |
+| macOS | amd64（Intel） | `robotops-studio-macos` |
 | macOS | arm64（Apple Silicon / M 系列） | `robotops-studio-macos-arm64` |
-| Linux | amd64 | `robotops-studio-linux-amd64` |
-| Linux | amd64（静态，兼容 Ubuntu 18.04） | `robotops-studio-linux-amd64-static` |
+| Linux | amd64 | `robotops-studio-linux` |
+| Linux | amd64（静态，兼容 Ubuntu 18.04） | `robotops-studio-linuxstatic` |
 | Linux | arm64 | `robotops-studio-linux-arm64` |
 
 ### 5.2 单文件交付（FR-PKG-002）
@@ -87,28 +87,19 @@
 
 ### 5.3 产物目录（FR-PKG-003）
 
-全平台构建完成后，构建输出目录应按平台清晰组织，例如：
+全平台构建完成后，将六个可执行文件、示例配置及 SHA-256 清单统一交付到 `release/robotops-studio/`。打包中间文件存放在 `release/.robotops-studio-build/`。
 
 ```text
 release/
-├── windows-amd64/
-│   ├── robotops-studio.exe
-│   └── config.example.json
-├── macos-amd64/
-│   ├── robotops-studio
-│   └── config.example.json
-├── macos-arm64/
-│   ├── robotops-studio
-│   └── config.example.json
-├── linux-amd64/
-│   ├── robotops-studio
-│   └── config.example.json
-├── linux-amd64-static/
-│   ├── robotops-studio
-│   └── config.example.json
-└── linux-arm64/
-    ├── robotops-studio
-    └── config.example.json
+└── robotops-studio/
+    ├── robotops-studio-win.exe       # Windows x64
+    ├── robotops-studio-macos         # macOS Intel
+    ├── robotops-studio-macos-arm64   # macOS Apple Silicon
+    ├── robotops-studio-linux         # Linux x64
+    ├── robotops-studio-linuxstatic   # Linux x64 static
+    ├── robotops-studio-linux-arm64   # Linux ARM64
+    ├── config.example.json
+    └── robotops-studio-binaries-SHA256SUMS.txt
 ```
 
 `config.example.json` 为示例配置文件，不应包含真实密钥、密码、Token 或生产环境敏感信息。
@@ -162,10 +153,9 @@ release/
 2. 前端 Vite 静态构建，输出到 `src/frontend/dist`。
 3. 前端 `dist` 资源内嵌准备，复制或转换到后端打包上下文。
 4. 后端 TypeScript 构建。
-5. `pkg` 全目标平台打包。
-6. 二进制压缩。
-7. 产物复制与目录整理。
-8. 基础启动校验或产物存在性校验。
+5. `pkg` 全目标平台打包，在写入快照和签名前按配置压缩。
+6. 核对每个目标的平台、架构、本次资源和 macOS 签名，对本机可运行的目标进行基础启动校验。
+7. 验证通过后发布到统一目录，替换失败应回滚本次变更，保留现场配置与数据。
 
 统一命令为：
 
@@ -380,7 +370,7 @@ config.json
 - 后端 TypeScript 构建成功。
 - `pkg` 打包成功。
 - 生成 Windows amd64、macOS amd64、macOS arm64、Linux amd64、Linux arm64 五类产物，并生成兼容 Ubuntu 18.04 的 Linux amd64 静态产物。
-- 每个平台目录中存在单文件可执行程序。
+- 统一交付目录中存在六个平台的单文件可执行程序，均通过清单校验。
 - 前端 `dist` 目录不是运行必需交付内容。
 - 构建日志中没有静默失败的压缩步骤。
 
@@ -443,7 +433,7 @@ config.json
 
 1. 内置默认端口为 `30001`。
 2. 最终全平台打包命令为 `npm --prefix src run package:all`。
-3. 当前 `pkg` 使用 Node 18 目标版本，后续升级需验证 base binary 可用性。
-4. 二进制压缩工具与失败策略。
+3. 当前 `pkg` 使用 Node 24 目标版本，后续升级需验证 base binary 可用性。
+4. 使用 `pkg` 内置 GZip。`PACKAGE_COMPRESS=auto` 默认允许在记录压缩构建失败后重试无压缩构建，`on` 要求成功，`off` 跳过压缩。
 5. 前端内嵌资源清单生成方式。
 6. `config.json` 完整 Schema 与字段校验规则。

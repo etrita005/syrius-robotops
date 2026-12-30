@@ -5,7 +5,7 @@ import { createLogger } from "../logger/index.js";
 
 const log = createLogger("SseRoute");
 
-export function createSseRoutes(sseManager: SseManager): Hono {
+export function createSseRoutes(sseManager: SseManager, heartbeatMs = 5_000): Hono {
   const app = new Hono();
   const instanceId = randomUUID();
 
@@ -15,10 +15,11 @@ export function createSseRoutes(sseManager: SseManager): Hono {
     const stream = new ReadableStream({
       start(ctrl) {
         clientId = randomUUID();
-        sseManager.addClient({ id: clientId, controller: ctrl });
-        log.info({ clientId }, 'SSE connection established');
         const encoder = new TextEncoder();
-        ctrl.enqueue(encoder.encode(`event: connected\ndata: ${JSON.stringify({ clientId, instanceId })}\n\n`));
+        const hello = JSON.stringify({ clientId, instanceId, heartbeatMs });
+        ctrl.enqueue(encoder.encode(`event: connected\ndata: ${hello}\n\n`));
+        sseManager.addClient({ id: clientId, controller: ctrl });
+        log.info({ clientId }, "SSE connection established");
 
         const pingInterval = setInterval(() => {
           try {
@@ -27,7 +28,7 @@ export function createSseRoutes(sseManager: SseManager): Hono {
             clearInterval(pingInterval);
             controller.abort();
           }
-        }, 30000);
+        }, heartbeatMs);
 
         controller.signal.addEventListener("abort", () => {
           clearInterval(pingInterval);

@@ -39,12 +39,13 @@ export function localOriginOnly(peerAddress?: (context: Context) => string | und
 export function createRobotVisualizationRoutes(
   service: RobotVisualizationService,
   peerAddress?: (context: Context) => string | undefined,
+  purpose: "visualization" | "mapping" = "visualization",
 ): Hono {
   const router = new Hono();
 
-  router.use("/:robotId/visualization/session/*", localOriginOnly(peerAddress));
+  router.use(`/:robotId/${purpose}/session/*`, localOriginOnly(peerAddress));
 
-  router.post("/:robotId/visualization/session", async (c) => {
+  router.post(`/:robotId/${purpose}/session`, async (c) => {
     const solutionId = c.req.param("solutionId")!;
     const robotId = c.req.param("robotId")!;
     try {
@@ -55,7 +56,7 @@ export function createRobotVisualizationRoutes(
     }
   });
 
-  router.post("/:robotId/visualization/session/:sessionId/heartbeat", async (c) => {
+  router.post(`/:robotId/${purpose}/session/:sessionId/heartbeat`, async (c) => {
     const solutionId = c.req.param("solutionId")!;
     const robotId = c.req.param("robotId")!;
     const sessionId = c.req.param("sessionId")!;
@@ -66,7 +67,7 @@ export function createRobotVisualizationRoutes(
     }
   });
 
-  router.post("/:robotId/visualization/session/close-page", async (c) => {
+  router.post(`/:robotId/${purpose}/session/close-page`, async (c) => {
     try {
       await service.closePage(c.req.param("solutionId")!, c.req.param("robotId"), await readPageInstanceId(c));
       return c.body(null, 204);

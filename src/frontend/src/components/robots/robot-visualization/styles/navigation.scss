@@ -113,6 +113,36 @@
         cursor: not-allowed;
       }
     }
+    .nav-point-controls {
+      flex-wrap: nowrap;
+      gap: 8px;
+      label {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      input {
+        width: 16px;
+        height: 16px;
+        margin: 0;
+        accent-color: var(--rv-blue);
+      }
+      .nav-switch {
+        gap: 8px;
+        span {
+          flex-shrink: 0;
+        }
+      }
+    }
+    .nav-point-headings {
+      padding: 0 10px;
+      min-height: 16px;
+      > :last-child {
+        width: 46%;
+      }
+    }
     .nav-list {
       height: 200px;
       overflow-y: auto;

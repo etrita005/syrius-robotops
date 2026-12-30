@@ -142,6 +142,10 @@ export class NavigationPointsLayer {
     this.root.dataset.testid = "navigation-map-layer";
   }
 
+  get hasPoints(): boolean {
+    return !!this.dots;
+  }
+
   update(nav?: NavigationMapProps) {
     if (!nav?.version || !nav.points.length) {
       this.clear();

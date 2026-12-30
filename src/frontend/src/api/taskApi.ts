@@ -73,6 +73,6 @@ export function subscribeTaskEvents(
   onEvent: (event: string, data: Record<string, unknown>) => void
 ): () => void {
   return subscribeSseEvents((eventType, data) => {
-    onEvent(eventType === "message" ? "unknown" : eventType, data);
+    if (eventType.startsWith("task-flow-engine/")) onEvent(eventType, data);
   });
 }

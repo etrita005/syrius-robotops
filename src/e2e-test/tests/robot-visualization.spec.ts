@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
-import type { Locator, Page, Response, WebSocketRoute } from "@playwright/test";
+import type { Locator, Page, Response } from "@playwright/test";
+import { captureVisualizationSockets } from "../fixtures/visualization-sockets.js";
 import {
   addRobotViaAPI,
   clickSidebarTab,
@@ -16,48 +17,8 @@ const directAlias = "VIS-Direct";
 const tunnelHost = "192.0.2.22";
 const tunnelAlias = "VIS-Tunnel";
 
-interface MockConnection {
-  url: string;
-  commands: Array<{ op?: string; topic?: string }>;
-  closed: boolean;
-  route: WebSocketRoute;
-}
-
-async function captureSockets(page: Page, reload = true): Promise<MockConnection[]> {
-  const connections: MockConnection[] = [];
-  await page.routeWebSocket(
-    (url) => {
-      if (url.protocol !== "ws:") return false;
-      if (url.hostname === directHost || url.hostname === tunnelHost) return true;
-      const loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost";
-      const port = Number(url.port);
-      return loopback && (port === 10081 || port >= 49152);
-    },
-    (route) => {
-      const connection: MockConnection = {
-        url: route.url().replace(/\/$/, ""),
-        commands: [],
-        closed: false,
-        route,
-      };
-      connections.push(connection);
-      route.onMessage((data) => {
-        try {
-          connection.commands.push(JSON.parse(String(data)));
-        } catch {
-          connection.commands.push({ op: "invalid" });
-        }
-      });
-      route.onClose(() => {
-        connection.closed = true;
-      });
-    }
-  );
-  if (reload) {
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await page.waitForSelector("header", { timeout: 15000 });
-  }
-  return connections;
+function captureSockets(page: Page, reload = true) {
+  return captureVisualizationSockets(page, [directHost, tunnelHost], reload);
 }
 
 function mediaPacket(topic: string, timestamp: number, width: number, height: number, payload: Buffer) {
@@ -230,6 +191,11 @@ test.describe("robot_visualization with mock backend and WebSocket", () => {
     expect(payload.transport).toBe("DIRECT");
     expect(payload.sessionId).toBeNull();
     expect(payload.webSocketUrl).toBe(`ws://${directHost}:10081`);
+    const back = appPage.getByTestId("robot-visualization-back");
+    await expect(back).toHaveText("Back to Robots");
+    await expect(back).toHaveClass(/cds--btn--ghost/);
+    await expect(back).toHaveClass(/cds--btn--sm/);
+    await expect(back.locator("svg")).toHaveCount(1);
 
     await expect(appPage.getByTestId("robot-visualization-title")).toContainText(
       `robot_visualization · ${directAlias} · ${directHost} · SSH: 22 · WS: 10081`

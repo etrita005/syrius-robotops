@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { expect, type Locator } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { expect, type Locator, type Route } from "@playwright/test";
 import { test } from "../fixtures/navigation.js";
 import { clickSidebarTab, openSolutionInWorkspace } from "../fixtures/test-fixture.js";
 
@@ -77,16 +78,20 @@ test("TC-E2E-NAV-002: keep the focused target independent of all checkbox operat
   };
   await nav.check("A").check();
   await selection("A");
-  const invert = nav.id("panel").getByRole("button", { name: /Invert selection/i });
-  await invert.click();
+  const all = nav.check("all");
+  const visibility = nav.id("map-points-toggle");
+  expect(Math.abs((await center(all)).y - (await center(visibility)).y)).toBeLessThan(3);
+  await expect(all).toHaveJSProperty("indeterminate", true);
+  await all.click({ modifiers: ["Shift"] });
   await selection("BC");
-  await nav
-    .id("panel")
-    .getByRole("button", { name: /Select all/i })
-    .click();
+  await expect(all).toHaveJSProperty("indeterminate", true);
+  await all.click();
   await selection("ABC");
-  await invert.click();
+  await expect(all).toBeChecked();
+  await all.press("Space");
   await selection("");
+  await expect(all).not.toBeChecked();
+  await expect(all).toHaveJSProperty("indeterminate", false);
   await nav.noMotion();
   await nav.id("start").click();
   await expect.poll(() => nav.targets()).toEqual(["B"]);
@@ -167,10 +172,7 @@ test("TC-E2E-NAV-005: visit each checked target exactly once in random mode", as
   await expect(nav.id("start")).toBeDisabled();
   await expect(nav.id("rounds")).toBeHidden();
   await nav.noMotion();
-  await nav
-    .id("panel")
-    .getByRole("button", { name: /Select all/i })
-    .click();
+  await nav.check("all").click();
   await nav.id("start").click();
   for (const n of [1, 2, 3]) {
     await expect.poll(() => nav.targets()).toHaveLength(n);
@@ -277,11 +279,122 @@ test("TC-E2E-NAV-038: clear old navigation and stop alerts only after reconnecti
   );
 });
 
+test("TC-E2E-NAV-039: recover the global alert stream after a silent proxy and a failed reconnect", async ({
+  nav,
+  page,
+}) => {
+  await nav.on("lost-stop");
+  await nav.run();
+  await nav.id("stage-stop").click();
+  await expect(nav.id("stage-retry")).toBeEnabled();
+  await nav.rv("back").click();
+  const alert = nav.id("alert").filter({ hasText: nav.robot });
+  await expect(alert).toBeVisible();
+  const writes = () => nav.requests.filter((entry) => entry.startsWith("POST "));
+  const before = writes();
+
+  await page.route("**/navigation/alerts", (route) => route.fulfill({ json: [] }));
+  const instanceId = randomUUID();
+  let attempts = 0;
+  await page.route("**/api/sse", (route) => {
+    if (++attempts === 1) return route.fulfill({ status: 500 });
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: `event: connected\ndata: ${JSON.stringify({ instanceId, heartbeatMs: 5000 })}\n\n`,
+    });
+  });
+  const failed = page.waitForResponse((response) => response.url().endsWith("/api/sse") && response.status() === 500, {
+    timeout: 25_000,
+  });
+  await page.evaluate(() => {
+    (window as any).dropNavigationPings = true;
+  });
+  await failed;
+  await expect(alert).toBeVisible();
+  await expect(alert).toHaveCount(0);
+  await expect(nav.id("retry")).toHaveCount(0);
+  expect(attempts).toBe(2);
+  expect(writes()).toEqual(before);
+});
+
+test("TC-E2E-NAV-040: discard a stop response after page exit and backend restart", async ({ nav, page }) => {
+  await nav.on();
+  await nav.run();
+  const old = await nav.status();
+  let capture!: (route: Route) => void;
+  const pending = new Promise<Route>((resolve) => {
+    capture = resolve;
+  });
+  await page.route("**/navigation/stop", capture);
+  await nav.id("stage-stop").click();
+  const stop = await pending;
+  await nav.rv("back").click();
+  await expect(nav.rv(`button-${nav.robot}`)).toBeVisible();
+
+  await page.route("**/navigation/alerts", (route) => route.fulfill({ json: [] }));
+  const reconnected = page.waitForResponse("**/navigation/alerts");
+  await page.evaluate((id) => (window as any).reconnectNavigation(id), randomUUID());
+  await reconnected;
+  const delivered = page.waitForResponse("**/navigation/stop");
+  await stop.fulfill({ json: { ...old, state: "Unconfirmed", revision: old.revision + 1 } });
+  await (await delivered).finished();
+  const fresh = { ...old, taskId: randomUUID(), state: "Unconfirmed", revision: 1 };
+  await page.evaluate((data) => (window as any).lateStatus(data), JSON.stringify(fresh));
+  await expect(nav.id("alert").filter({ hasText: nav.robot })).toHaveCount(1);
+  await page.evaluate(
+    (data) => (window as any).lateStatus(data),
+    JSON.stringify({ ...fresh, state: "Stopped", revision: 2 }),
+  );
+  await expect(nav.id("alert")).toHaveCount(0);
+  expect(nav.count("stop")).toBe(1);
+  expect(nav.count("verify")).toBe(0);
+});
+
+test("TC-E2E-NAV-041: retain a lost revoke through repeated reconnects until the matching task ends", async ({
+  nav,
+  page,
+}) => {
+  await nav.on();
+  await nav.row("A").click();
+  let capture!: (route: Route) => void;
+  const pending = new Promise<Route>((resolve) => {
+    capture = resolve;
+  });
+  await page.route("**/navigation/tasks", capture);
+  await page.route("**/navigation/revoke", (route) => route.abort());
+  await nav.id("start").click();
+  const submission = await pending;
+  const { requestId } = submission.request().postDataJSON();
+  await nav.id("toggle").click();
+  const alert = nav.id("alert").filter({ hasText: nav.robot });
+  await expect(alert).toBeVisible();
+  for (let i = 0; i < 2; i++) {
+    const reconnected = page.waitForResponse("**/navigation/alerts");
+    await page.evaluate(() => (window as any).reconnectNavigation());
+    await (await reconnected).finished();
+    await expect(alert).toBeVisible();
+  }
+  await submission.continue();
+  await expect.poll(() => nav.targets()).toEqual(["A"]);
+  expect((await nav.status()).taskRequestId).toBe(requestId);
+  await expect(alert).toBeVisible();
+  await nav.simulate("result", { errorCode: 0 });
+  await expect(alert).toHaveCount(0);
+  expect(nav.count("tasks")).toBe(1);
+  expect(nav.count("revoke")).toBe(1);
+  expect(nav.count("verify")).toBe(0);
+  expect(nav.count("stop")).toBe(0);
+});
+
 test("TC-E2E-NAV-008: retain a complete 1001-point snapshot when refresh fails", async ({ nav }) => {
   await nav.on("partial-refresh");
   const list = nav.id("list");
   await expect(list).toHaveCSS("height", "200px");
   await expect(list.getByRole("checkbox")).toHaveCount(1001);
+  await nav.check("all").check();
+  await expect(nav.check("P1001")).toBeChecked();
+  await nav.check("all").uncheck();
+  await expect(nav.check("P1001")).not.toBeChecked();
   await nav.row("P1001").scrollIntoViewIfNeeded();
   await expect(nav.row("P1001")).toBeInViewport();
   await nav.run("P1001");
@@ -503,6 +616,124 @@ test("TC-E2E-NAV-012: preserve other layers and include visible names in screens
   for (const layer of ["map_markers", "global_map", "robot"])
     await expect(page.locator(`#layer-${layer}`)).toBeChecked();
   await expect.poll(async () => (await nav.status()).state).toBe("Stopped");
+});
+
+test("TC-E2E-NAV-042: hide map point markers and labels without changing the navigation task", async ({
+  nav,
+  page,
+}, info) => {
+  await nav.on();
+  await nav.run();
+  await nav.check("B").check();
+  await expect(nav.label("A")).toBeVisible();
+  const settings = page.getByRole("switch", { name: "Show points on map" });
+  await expect(settings).toHaveAttribute("aria-checked", "true");
+  const { taskId } = await nav.status();
+  const pointReads = nav.count("points");
+  const writes = () => nav.requests.filter((entry) => entry.startsWith("POST "));
+  const before = writes();
+
+  await settings.press("Space");
+  await expect(settings).toHaveAttribute("aria-checked", "false");
+  await expect(nav.id("map-layer")).toHaveCount(0);
+  await expect(nav.label("A")).toHaveCount(0);
+  await expect(nav.row("A")).toHaveAttribute("aria-pressed", "true");
+  await expect(nav.check("B")).toBeChecked();
+  await nav.check("all").click();
+  await expect(nav.check("C")).toBeChecked();
+  await expect(settings).toHaveAttribute("aria-checked", "false");
+  await expect(nav.id("map-layer")).toHaveCount(0);
+  await expect(nav.id("stage-stop")).toBeEnabled();
+  await expect(nav.id("start")).toBeEnabled();
+  await expect(page.locator("#layer-robot")).toBeChecked();
+  await expect(page.locator("#layer-global_map")).toBeChecked();
+  expect(await nav.status()).toMatchObject({ taskId, state: "Running" });
+  await info.attach("map-points-off", { body: await page.screenshot(), contentType: "image/png" });
+
+  await settings.click();
+  await expect(settings).toHaveAttribute("aria-checked", "true");
+  await expect(nav.label("A")).toBeVisible();
+  await expect(nav.check("B")).toBeChecked();
+  await info.attach("map-points-on", { body: await page.screenshot(), contentType: "image/png" });
+  expect(nav.count("points")).toBe(pointReads);
+  expect(writes()).toEqual(before);
+  expect(await nav.status()).toMatchObject({ taskId, state: "Running" });
+  await nav.id("stage-stop").click();
+  await expect.poll(async () => (await nav.status()).state).toBe("Stopped");
+});
+
+test("TC-E2E-NAV-043: remove clustered points from the preserved WebGL frame and downloaded PNG", async ({
+  nav,
+  page,
+}, info) => {
+  await nav.open("overlap");
+  const canvas = page.getByTestId("scene-canvas");
+  const frame = () => canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  const screenshot = async (name: string) => {
+    const download = page.waitForEvent("download");
+    await nav.tool("Screenshot").click();
+    const data = await readFile(await (await download).path());
+    await info.attach(name, { body: data, contentType: "image/png" });
+    return data;
+  };
+
+  // The simulator holds the pose and map fixed, so the same browser produces identical PNGs.
+  const reference = await screenshot("before-navigation");
+  const background = await frame();
+  await nav.id("toggle").click();
+  await nav.check("B").check();
+  await nav.row("C").click();
+  await nav.id("map-cluster").click();
+  await expect(nav.id("map-cluster")).toHaveAttribute("aria-expanded", "true");
+  expect((await screenshot("with-cluster")).equals(reference)).toBe(false);
+  expect((await frame()) === background).toBe(false);
+
+  // Sample immediately after the React commit, before any animation frame or export can repaint.
+  const hiddenFrame = await nav.id("map-points-toggle").evaluate(async (toggle: HTMLButtonElement) => {
+    toggle.click();
+    await Promise.resolve();
+    return document.querySelector<HTMLCanvasElement>('[data-testid="scene-canvas"]')!.toDataURL();
+  });
+  await expect(nav.id("map-layer")).toHaveCount(0);
+  expect((await screenshot("hidden-points")).equals(reference)).toBe(true);
+  expect(hiddenFrame === background).toBe(true);
+  const refresh = page.waitForResponse((response) => response.url().endsWith("/navigation/points"));
+  await nav.id("refresh").click();
+  await refresh;
+  await expect(nav.id("map-points-toggle")).toHaveAttribute("aria-checked", "false");
+  await expect(nav.id("map-layer")).toHaveCount(0);
+  await nav.id("map-points-toggle").click();
+  await expect(nav.id("map-cluster")).toHaveAttribute("aria-expanded", "false");
+  await nav.noMotion();
+});
+
+test("TC-E2E-NAV-044: advance a loop and stop the current target while map points are hidden", async ({ nav }) => {
+  await nav.on();
+  await nav.id("mode-loop").click();
+  await nav.check("A").check();
+  await nav.check("C").check();
+  await nav.id("start").click();
+  await expect.poll(() => nav.targets()).toEqual(["A"]);
+  const { taskId } = await nav.status();
+  const toggle = nav.id("map-points-toggle");
+  await toggle.click();
+  await nav.simulate("result", { errorCode: 0 });
+  await expect.poll(() => nav.targets()).toEqual(["A", "C"]);
+  await expect(nav.id("status")).toContainText("Loop / C / Point 2 of 2");
+  await expect(nav.id("map-layer")).toHaveCount(0);
+  await toggle.click();
+  await expect(nav.id("map-label-M2:C").locator(".target")).toBeVisible();
+  await toggle.click();
+  expect(await nav.status()).toMatchObject({ taskId, state: "Running" });
+  expect(nav.count("tasks")).toBe(1);
+  expect((await nav.calls()).filter((call) => call.type === "cancel")).toHaveLength(0);
+  await nav.id("stage-stop").click();
+  await expect(nav.id("status")).toContainText("Stopped");
+  await expect(nav.id("map-layer")).toHaveCount(0);
+  const calls = await nav.calls();
+  expect(calls.filter((call) => call.type === "cancel").map((call) => call.behaviorId)).toEqual([
+    calls.filter((call) => call.type === "send")[1].behaviorId,
+  ]);
 });
 
 test("TC-E2E-NAV-013: retain the same task across disconnect and context changes", async ({
@@ -887,7 +1118,7 @@ test("TC-E2E-NAV-020: each loop visit has its own retry budget and arrival actio
   await arrival(page, "B").selectOption("builtin:bbc");
   await nav.id("mode-loop").click();
   await nav.id("rounds").fill("2");
-  await nav.id("panel").getByText("Select all", { exact: true }).click();
+  await nav.check("all").check();
   await nav.id("start").click();
   await nav.id("retries").fill("0");
   const order = "ABBCABBBB";
@@ -904,7 +1135,7 @@ test("TC-E2E-NAV-020: each loop visit has its own retry budget and arrival actio
 test("TC-E2E-NAV-021: random retries keep order and Stop cancels the timer", async ({ nav }) => {
   await nav.on();
   await nav.id("mode-random").click();
-  await nav.id("panel").getByText("Select all", { exact: true }).click();
+  await nav.check("all").check();
   await nav.id("start").click();
   await expect.poll(() => nav.targets()).toEqual(["C"]);
   await nav.simulate("result", { errorCode: 0 });
@@ -1154,7 +1385,7 @@ test("TC-E2E-NAV-029: apply on arrival only and clear after the final point", as
     await arrival(page, point).selectOption("builtin:" + id);
     await expect(arrival(page, point)).toHaveValue("builtin:" + id);
   }
-  await nav.id("panel").getByText("Select all", { exact: true }).click();
+  await nav.check("all").check();
   await nav.id("mode-loop").click();
   await nav.id("start").click();
   await expect.poll(() => nav.targets()).toEqual(["A"]);

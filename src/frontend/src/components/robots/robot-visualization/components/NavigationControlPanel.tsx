@@ -100,10 +100,9 @@ export function NavigationControlPanel({ model }: { model: NavigationPanelModel 
     if (item.top < bounds.top) list.scrollTop += item.top - bounds.top;
     else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
   }, [focusedId, points, model.focusRequest]);
-  const select = (invert: boolean) =>
-    control.edit({
-      checkedIds: points.filter((p) => !invert || !checked.has(p.id)).map((p) => p.id),
-    });
+  const allChecked = points.length > 0 && checked.size === points.length;
+  const partiallyChecked = checked.size > 0 && !allChecked;
+  const selectionHint = "Shift + click to invert selection";
   return (
     <section className="panel rv-navigation" data-testid="navigation-panel">
       <div className="nav-line">
@@ -157,14 +156,37 @@ export function NavigationControlPanel({ model }: { model: NavigationPanelModel 
               Refresh
             </button>
           </div>
-          <div className="nav-line">
-            <button type="button" onClick={() => select(false)}>
+          <div className="nav-line nav-point-controls">
+            <label title={selectionHint}>
+              <input
+                type="checkbox"
+                checked={allChecked}
+                ref={(input) => {
+                  if (input) input.indeterminate = partiallyChecked;
+                }}
+                aria-description={selectionHint}
+                disabled={!points.length}
+                onChange={(event) => {
+                  const invert = event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey;
+                  const select = event.target.checked;
+                  control.edit({
+                    checkedIds: points.filter((p) => (invert ? !checked.has(p.id) : select)).map((p) => p.id),
+                  });
+                }}
+              />
               Select all
+            </label>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={model.showMapPoints}
+              className="nav-switch"
+              data-testid="navigation-map-points-toggle"
+              onClick={() => model.setShowMapPoints((visible) => !visible)}
+            >
+              Show points on map
+              <span aria-hidden="true" />
             </button>
-            <button type="button" onClick={() => select(true)}>
-              Invert selection
-            </button>
-            <small>Object on arrival</small>
           </div>
           {model.loading && <div role="status">Loading map points...</div>}
           {model.error && <div role="alert">{model.error}</div>}
@@ -186,6 +208,12 @@ export function NavigationControlPanel({ model }: { model: NavigationPanelModel 
             </div>
           ))}
           {snapshot && !points.length && <div>No valid points.</div>}
+          {snapshot?.bindingsVersion && points.length > 0 && (
+            <div className="nav-line nav-point-headings">
+              <small>Point</small>
+              <small>Object on arrival</small>
+            </div>
+          )}
           <div ref={listRef} className="nav-list" data-testid="navigation-list">
             {points.map(({ id, name, x, y, objectId, bindingInvalid }) => (
               <div key={id} data-testid={`navigation-point-${id}`} className={focusedId === id ? "is-focused" : ""}>

@@ -9,13 +9,13 @@ import {
   type NavigationPoints,
   type NavigationStatus,
 } from "../../../../api/navigationApi.js";
-import { subscribeNavigation } from "../../../../api/sseClient.js";
+import { getBackendGeneration, subscribeNavigation } from "../../../../api/sseClient.js";
 import { latestDataStore } from "../state/latestDataStore";
 import { TOPICS_BY_WS } from "../config/topics";
 import type { Pose2f } from "../types/dds";
 import { connectionManager } from "../state/connectionManager";
 import { createPageInstanceId } from "./useVisualizationConnection";
-import { reportStopRisk } from "../state/navigationAlerts";
+import { reportStopStatus } from "../state/navigationAlerts";
 
 export type { NavigationPoint };
 export interface NavigationMapProps {
@@ -147,12 +147,11 @@ class NavigationControl {
   private state = empty;
   private listeners = new Set<() => void>();
   private api;
-  private page = "";
+  private page?: { id: string; requestId: string };
   private request = 0;
   private sketchId?: string;
   private poseExpiry?: number;
   private sync = 0;
-  private backendGeneration = 0;
   private online = false;
   private attempt = "";
   private visible = false;
@@ -207,11 +206,13 @@ class NavigationControl {
   };
   checkDevice = async () => {
     const attempt = this.attempt;
+    const sync = this.sync;
+    const current = () => attempt === this.attempt && sync === this.sync;
     try {
       const status = await this.api.status();
-      if (attempt === this.attempt) this.accept(status);
+      if (current()) this.accept(status);
     } catch (error) {
-      if (attempt === this.attempt) this.update({ catalogError: message(error) });
+      if (current()) this.update({ catalogError: message(error) });
     }
   };
   setCarrier = async (item?: SiteObject, resolveOperationId?: string) => {
@@ -269,10 +270,11 @@ class NavigationControl {
     );
   }
 
-  private accept = (status: NavigationStatus) => {
+  private accept = (status: NavigationStatus, source: "http" | "stream" = "http") => {
     if (!this.validStatus(status, this.state.status?.revision ?? 0)) return;
     const { snapshot } = this.state;
     this.update({ status });
+    if (source === "http") reportStopStatus(status);
     if (snapshot && !matches(status, snapshot)) this.invalidateMap();
   };
 
@@ -299,15 +301,16 @@ class NavigationControl {
 
   private synchronize = async () => {
     const sync = ++this.sync;
+    const generation = getBackendGeneration();
     const baseline = this.state.status?.revision ?? 0;
     this.update({ ready: false });
     try {
       const status = await this.api.status();
-      if (sync !== this.sync) return;
+      if (sync !== this.sync || generation !== getBackendGeneration()) return;
       this.acceptSnapshot(status, baseline);
       this.update({ ready: this.online });
     } catch (error) {
-      if (sync !== this.sync) return;
+      if (sync !== this.sync || generation !== getBackendGeneration()) return;
       this.update({ error: message(error) });
     }
   };
@@ -334,7 +337,7 @@ class NavigationControl {
     });
     const unsubscribe = subscribeNavigation(
       (type, data) => {
-        if (type === "navigation.status") this.accept(data as unknown as NavigationStatus);
+        if (type === "navigation.status") this.accept(data as unknown as NavigationStatus, "stream");
       },
       () => {
         this.online = true;
@@ -347,12 +350,10 @@ class NavigationControl {
       },
       () => {
         const live = this.state.status?.live || this.state.snapshot?.sketchId !== undefined;
-        this.backendGeneration++;
-        this.page = "";
+        this.page = undefined;
         this.request++;
         this.update({ status: null, ready: false, loading: false, submitting: false, stopping: false, error: "" });
         if (live) this.invalidateMap("Reopen robot visualization to enable navigation.");
-        void this.synchronize();
       },
     );
     if (!this.online) void this.synchronize();
@@ -368,6 +369,7 @@ class NavigationControl {
       this.request++;
       this.sync++;
       this.online = false;
+      this.page = undefined;
       unsubscribePose();
       disconnect();
       unsubscribe();
@@ -486,14 +488,14 @@ class NavigationControl {
     const selection = new Set(mode === "single" ? [draft.focusedId] : draft.checkedIds);
     const pointIds = draft.snapshot.points.filter((p) => selection.has(p.id)).map((p) => p.id);
     if (!pointIds.length || pointIds.length !== selection.size) return;
-    this.page = createPageInstanceId();
+    this.page = { id: createPageInstanceId(), requestId: createPageInstanceId() };
     const page = this.page;
     this.update({ submitting: true, error: "" });
     try {
       const status = await this.api.create({
-        pageInstanceId: page,
+        pageInstanceId: page.id,
         visualizationPageInstanceId: this.attempt,
-        requestId: createPageInstanceId(),
+        requestId: page.requestId,
         expectedTaskId: this.active ? draft.status!.taskId : null,
         retryCount: Number(draft.retries),
         bindingsVersion: draft.snapshot.bindingsVersion,
@@ -525,15 +527,15 @@ class NavigationControl {
   verify = async () => {
     const { status, stopping } = this.state;
     if (stopping || status?.state !== "Unconfirmed" || status.observer || !status.taskId) return;
-    const generation = this.backendGeneration;
+    const generation = getBackendGeneration();
     this.update({ stopping: true });
     try {
       const result = await this.api.verify(status.taskId);
-      if (generation === this.backendGeneration) this.accept(result);
+      if (generation === getBackendGeneration()) this.accept(result);
     } catch {
-      if (generation === this.backendGeneration) await this.synchronize();
+      if (generation === getBackendGeneration()) await this.synchronize();
     } finally {
-      if (generation === this.backendGeneration) this.update({ stopping: false });
+      if (generation === getBackendGeneration()) this.update({ stopping: false });
     }
   };
 
@@ -541,14 +543,14 @@ class NavigationControl {
     if (!this.canStop) return;
     const { status, submitting } = this.state;
     const page = this.page;
-    const generation = this.backendGeneration;
-    if (submitting) this.page = "";
+    const generation = getBackendGeneration();
+    if (submitting) this.page = undefined;
     this.update({ stopping: true, submitting: false });
     try {
       // A replacement can still be in transit while the previous task runs.
-      if (submitting) {
-        const result = await this.api.revoke(page);
-        if (generation !== this.backendGeneration) return;
+      if (submitting && page) {
+        const result = await this.api.revoke(page.id);
+        if (generation !== getBackendGeneration()) return;
         this.accept(result);
       }
       const current = this.state.status;
@@ -561,26 +563,30 @@ class NavigationControl {
         current.taskId === status?.taskId
       ) {
         const result = await this.api.stop(createPageInstanceId(), current.taskId, createPageInstanceId());
-        if (generation !== this.backendGeneration) return;
+        if (generation !== getBackendGeneration()) return;
         this.accept(result);
       }
       const result = this.state.status;
-      if (result && (result.state === "Unconfirmed" || (!this.online && result.state === "Stopping")))
-        reportStopRisk(result);
+      if (!this.online && result?.state === "Stopping") reportStopStatus(result, true);
     } catch (error) {
-      if (generation !== this.backendGeneration) return;
+      if (generation !== getBackendGeneration()) return;
       const current = this.state.status;
-      if (current && (this.active || (submitting && current.revision === status?.revision))) reportStopRisk(current);
+      if (current && this.active) reportStopStatus(current, true);
+      else if (current && submitting && page && current.revision === status?.revision) {
+        // The last snapshot may belong to a completed task that predates the submission.
+        reportStopStatus({ ...current, taskId: null, taskRequestId: page.requestId }, true);
+      }
       this.update({ error: message(error) });
       void this.synchronize();
     } finally {
-      if (generation === this.backendGeneration) this.update({ stopping: false });
+      if (generation === getBackendGeneration()) this.update({ stopping: false });
     }
   };
 }
 
 export function useNavigationControl(solutionId: string, robotId: string, attempt: string, visible: boolean) {
   const [control] = useState(() => new NavigationControl(solutionId, robotId));
+  const [showMapPoints, setShowMapPoints] = useState(true);
   const state = useSyncExternalStore(control.subscribe, control.read);
   const hasMap = useSyncExternalStore(watchMap, mapVisible);
   useLayoutEffect(control.attach, [control]);
@@ -589,7 +595,7 @@ export function useNavigationControl(solutionId: string, robotId: string, attemp
   const disabledReason = control.disabledReason(show);
   const points = state.snapshot?.points ?? noPoints;
   const map: NavigationMapProps = {
-    points: show ? points : noPoints,
+    points: show && showMapPoints ? points : noPoints,
     version: state.snapshot?.pointsVersion ?? "",
     checkedIds: state.checkedIds,
     focusedId: state.focusedId,
@@ -599,7 +605,16 @@ export function useNavigationControl(solutionId: string, robotId: string, attemp
     disabledReason: state.stale ? "Refresh map points." : "Loading map points...",
     disabled: state.loading || state.stale,
   };
-  return { ...state, map, points, control, connected: !!attempt, startReason: disabledReason || validate(state) };
+  return {
+    ...state,
+    map,
+    points,
+    control,
+    showMapPoints,
+    setShowMapPoints,
+    connected: !!attempt,
+    startReason: disabledReason || validate(state),
+  };
 }
 
 export type NavigationPanelModel = ReturnType<typeof useNavigationControl>;

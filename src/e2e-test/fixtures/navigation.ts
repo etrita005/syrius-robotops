@@ -135,6 +135,9 @@ class Navigation {
         constructor(url: string | URL, init?: EventSourceInit) {
           super(url, init);
           streams.add(this);
+          this.addEventListener("ping", (event) => {
+            if ((window as any).dropNavigationPings) event.stopImmediatePropagation();
+          });
           this.addEventListener("connected", (event) => {
             instanceId = JSON.parse((event as MessageEvent).data).instanceId;
           });

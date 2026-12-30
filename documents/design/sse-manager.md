@@ -320,60 +320,9 @@ Connection: keep-alive
 
 ### 6.2 Route Implementation
 
-```typescript
-import { Hono } from "hono";
-import { randomUUID } from "node:crypto";
-import type { SseManager } from "../services/sseManager.js";
+[createSseRoutes](../../src/backend/src/routes/sseRoutes.ts) creates one random `instanceId` when the backend mounts the router. Each `GET /api/sse` allocates a new `clientId` and enqueues `connected` with both identifiers and `heartbeatMs` before calling `sseManager.addClient`. This order lets the browser identify a new process before registered handlers send their initial snapshots.
 
-export function createSseRoutes(sseManager: SseManager): Hono {
-  const app = new Hono();
-
-  app.get("/", (c) => {
-    let clientId = "";
-    const controller = new AbortController();
-    const stream = new ReadableStream({
-      start(ctrl) {
-        clientId = randomUUID();
-        // Triggers onClientConnected on all registered handlers,
-        // which push their module-specific initial state via sendToClient.
-        sseManager.addClient({ id: clientId, controller: ctrl });
-        const encoder = new TextEncoder();
-        ctrl.enqueue(encoder.encode(`event: connected\ndata: ${JSON.stringify({ clientId })}\n\n`));
-
-        const pingInterval = setInterval(() => {
-          try {
-            ctrl.enqueue(encoder.encode(`event: ping\ndata: ${JSON.stringify({ type: "ping" })}\n\n`));
-          } catch {
-            clearInterval(pingInterval);
-            controller.abort();
-          }
-        }, 30000);
-
-        controller.signal.addEventListener("abort", () => {
-          clearInterval(pingInterval);
-        });
-      },
-      cancel() {
-        // Triggers onClientDisconnected on all registered handlers.
-        sseManager.removeClient(clientId);
-        controller.abort();
-      },
-    });
-
-    return new Response(stream, {
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        Connection: "keep-alive",
-      },
-    });
-  });
-
-  return app;
-}
-```
-
-**Note**: The route layer has **zero** business knowledge. It does not import `MemStore`, `TaskFlowEngine`, or any business module. Initial state push is entirely the responsibility of business modules via the handler interface.
+The route sends `ping` at the advertised interval, which defaults to 5 seconds. Cancelling the stream unregisters the client and stops its timer. Connection and heartbeat messages carry plain JSON. Business modules send their own initial state through the manager's event envelope.
 
 ### 6.3 Deprecation of Legacy Endpoints
 
@@ -384,14 +333,15 @@ export function createSseRoutes(sseManager: SseManager): Hono {
 
 ### 6.4 Frontend Single Shared Connection
 
-The frontend maintains exactly **one** `EventSource` pointing at `GET /api/sse` for the whole application. All consumers multiplex over this connection:
+[SharedSseConnection](../../src/frontend/src/api/sseClient.ts) manages one `EventSource` for `GET /api/sse`. The first subscription opens the stream. Additional subscribers reuse the active connection or wait for the scheduled retry. Releasing the last subscription closes the stream and cancels both timers.
 
-- MemStore consumers (`subscribeMemStoreKey`) register a per-key listener; incoming `memstore/entry-current`, `memstore/entry-updated`, and `memstore/entry-deleted` events are dispatched to the listener whose key matches `payload.key`.
-- TaskFlow consumers (`subscribeTaskEvents`) register a generic listener; all `task-flow-engine/*` events are dispatched by event name.
-- Connection lifecycle is reference-counted: the `EventSource` is opened when the first subscriber registers and closed when the last subscriber unsubscribes.
-- The browser natively reconnects a dropped `EventSource`; after reconnection the backend pushes fresh `memstore/entry-current` / `task-flow-engine/flow-current` state, so subscribers recover without manual resync.
+- `subscribeMemStoreKey` routes robot updates by `payload.key`. `subscribeSseEvents` dispatches named events including task flow and mapping updates. `subscribeNavigation` also registers connection, error and restart callbacks.
+- Each registration wraps its callback separately. Callback errors are reported through the browser when supported. Dispatch continues to other consumers. Cleanup decrements the subscriber count only on the first removal, even when multiple subscriptions reuse a callback.
+- The task API filters `task-flow-engine/*`. Navigation listeners accept only `navigation.status` on a stream with a valid handshake. Mapping filters `mapping.status` by solution and robot. A shared backend generation counter advances before restart callbacks so pending navigation actions can detect a restart after page exit.
+- A new stream has 15 seconds to receive a valid `connected` message. Each handshake or subsequent `ping` sets the deadline to three heartbeat intervals. Older servers that omit `heartbeatMs` use a 30-second interval. This detects a proxy that leaves an idle stream open after the backend exits.
+- An error notifies subscribers of the outage. While the browser reports `CONNECTING` it handles reconnection within the existing deadline. On timeout or `CLOSED` the client removes listeners, closes the old stream and schedules a single replacement after 1, 2, 4, 8, then at most 10 seconds. A valid handshake resets the delay.
+- The first valid `instanceId` establishes a baseline that survives stream replacement. If the ID changes, restart listeners invalidate old navigation state before connection listeners fetch fresh snapshots. Reconnecting to the same process preserves unresolved alerts. A browser `open` event alone never starts a resync. See [navigation recovery](robot_navigation_design.md).
 
-This keeps the number of SSE connections constant (1) regardless of how many robots or tasks are displayed, and avoids exhausting the browser per-host connection limit (6 for HTTP/1.1).
 
 ---
 
@@ -399,8 +349,10 @@ This keeps the number of SSE connections constant (1) regardless of how many rob
 
 | Namespace | Emitter | Trigger Condition | Payload Shape |
 |-----------|---------|-------------------|---------------|
-| `connected` | Route layer | Client connects | `{ clientId: string }` |
+| `connected` | Route layer | Client connects | `{ clientId: string, instanceId: string, heartbeatMs: number }` |
 | `ping` | Route layer | Heartbeat interval | `{ type: "ping" }` |
+| `navigation.status` | NavigationService | Task state changes | Full [navigation status](robot_navigation_design.md) with scope, revision, task ID and `taskRequestId` |
+| `mapping.status` | Mapping service | State changes | `{ solutionId, robotId, revision }` |
 | `memstore/entry-current` | RobotCacheEventHandler | `onClientConnected` (initial push, per entry) | `{ key, value, properties }` |
 | `memstore/entry-updated` | RobotCacheEventHandler | `updateCache()` called | `{ key, value, properties }` |
 | `memstore/entry-deleted` | RobotCacheEventHandler | Cache deleted or TTL expired | `{ key }` |
@@ -428,6 +380,7 @@ sequenceDiagram
     participant Store as MemStore / flows
 
     Client->>Route: GET /api/sse
+    Route->>Client: event: connected data: { clientId, instanceId, heartbeatMs }
     Route->>SSE: addClient({ id, controller })
 
     SSE->>H1: onClientConnected(this, clientId)
@@ -446,9 +399,7 @@ sequenceDiagram
         SSE->>Client: event: task-flow-engine/flow-current
     end
 
-    Route->>Client: event: connected data: { clientId }
-
-    Note over Client,Route: Heartbeat loop (every 30s)
+    Note over Client,Route: Heartbeat loop (every 5s by default)
     Route->>Client: event: ping data: { type: "ping" }
 ```
 

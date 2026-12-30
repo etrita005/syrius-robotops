@@ -14,6 +14,7 @@ RobotOps Studio provides a unified interface for managing multiple robots in the
 | **Artifact Management** | Global shared resource store for immutable large files (firmware, maps, etc.). Upload with SHA-256 deduplication, reference counting, artifact selector for cross-module use. |
 | **Task Flow Engine** | DAG-based task execution engine (powered by `flowed`). Create, pause, resume, stop task flows. Built-in resolvers: SshCommandTask, GetRobotBasicInfoTask, GetBlackboxDeviceInfoTask (blackbox device id resolution, supports manual device ids without SSH), CollectBlackboxLogTask (MQTT-based blackbox log collection). SSE real-time status updates. Persistence and crash recovery for user flows. |
 | **Robot Visualization** | Read-only visualization WebSocket for maps, pose, paths, lasers, sensors, markers and images. Inspector supports live commissioning and simulated navigation on the same map. |
+| **Robot Mapping** | Prepare and collect on Alpha2, inspect aligned SLAM layers, measure distances, verify a saved PNG and download the sketch ZIP. [Workflow and prerequisites](#robot-mapping) |
 
 ### Architecture
 
@@ -173,26 +174,22 @@ The packaging pipeline runs:
 1. `build:frontend` — build React/Vite static assets into `src/frontend/dist`.
 2. `prepare:assets` — copy frontend `dist` into `src/backend/dist-static` and generate `asset-manifest.json`.
 3. `build:backend` — compile backend TypeScript into `src/backend/dist`.
-4. `package:pkg` — package backend with embedded frontend assets using `pkg`.
-5. `compress` — optionally compress generated binaries when UPX is available.
-6. `verify` — organize and verify release outputs.
+4. `package:pkg` builds six binaries in `release/.robotops-studio-build/`. Compression happens inside `pkg` before signing.
+5. `verify` checks platform headers, macOS signature presence, the current frontend assets and the mapping toolkit. It runs `--health-check` on native targets and publishes the binaries with SHA-256 checksums in `release/robotops-studio/`. A failed file replacement triggers rollback. Run `npm --prefix src run test:packaging` to exercise the release checks.
 
-Expected release layout:
+The current release contains the following files.
 
 ```text
 release/
-├── windows-amd64/
-│   ├── robotops-studio.exe
-│   └── config.example.json
-├── macos-amd64/
-│   ├── robotops-studio
-│   └── config.example.json
-├── linux-amd64/
-│   ├── robotops-studio
-│   └── config.example.json
-└── linux-amd64-static/
-    ├── robotops-studio
-    └── config.example.json
+└── robotops-studio/
+    ├── robotops-studio-win.exe       # Windows x64
+    ├── robotops-studio-macos         # macOS Intel
+    ├── robotops-studio-macos-arm64   # macOS Apple Silicon
+    ├── robotops-studio-linux         # Linux x64
+    ├── robotops-studio-linuxstatic   # Linux x64 static
+    ├── robotops-studio-linux-arm64   # Linux ARM64
+    ├── config.example.json
+    └── robotops-studio-binaries-SHA256SUMS.txt
 ```
 
 ### Packaging Notes
@@ -201,22 +198,21 @@ release/
 - Runtime delivery does not require `src/frontend/dist`; assets are embedded into the backend binary through `src/backend/dist-static` and `pkg` assets.
 - External runtime configuration is provided by an optional `config.json` placed next to the executable. Use `config.example.json` as the template.
 - The default local URL is `http://127.0.0.1:30001`.
-- Current `pkg` targets are Node 24 x64: Windows amd64, macOS amd64, Linux amd64 (glibc), and Linux amd64 static. Add the corresponding arm64 targets if arm64 artifacts are required.
-- `linux-amd64` requires glibc >= 2.28 (for example Ubuntu 20.04+, Debian 10+).
-- `linux-amd64-static` is fully static and supports Ubuntu 18.04 (glibc 2.27) and other older-glibc distributions. It cannot load native addons, and `.local` mDNS names that depend on glibc NSS may not resolve; use IP addresses or add an application-level mDNS resolver.
-- macOS artifacts should be ad-hoc signed before distribution. `pkg` signs automatically on macOS; on Linux, put `ldid` in `PATH` or sign the artifact with `ldid -Cadhoc -S` before delivery.
+- The six targets embed Node 24. The packaging command reads the Node.js base binaries for each operating system and architecture.
+- The dynamic Linux x64 and ARM64 binaries require glibc >= 2.28 (for example Ubuntu 20.04+, Debian 10+).
+- `robotops-studio-linuxstatic` is fully static and supports Ubuntu 18.04 (glibc 2.27) and other older-glibc distributions. It cannot load native addons, and `.local` mDNS names that depend on glibc NSS may not resolve; use IP addresses or add an application-level mDNS resolver.
+- Put `codesign` on the build path on macOS or supply a local `ldid` on other hosts. The release check rejects unsigned macOS output. The ad-hoc signature does not include notarization.
 - First-time `pkg` execution may take a long time if base binaries are not available in the local cache. In that case `pkg` may try to build Node.js from source. CI should pre-cache pkg base binaries or use platform-specific runners.
-- The `compress` step uses UPX only when available. Set `PACKAGE_COMPRESS=off` to skip compression or `PACKAGE_COMPRESS=on` to fail if compression is unavailable.
+- `PACKAGE_COMPRESS=auto` uses the built-in GZip payload compression and retries a failed build uncompressed with a warning. Use `off` to disable compression or `on` to require it. The `compress` command rebuilds the staging files using the same setting.
 
 ### Ubuntu 18.04 Verification
 
-Use `release/linux-amd64-static/robotops-studio` on Ubuntu 18.04. Do not upgrade the system glibc; the static artifact does not depend on it.
+Use `release/robotops-studio/robotops-studio-linuxstatic` on Ubuntu 18.04. Do not upgrade the system glibc; the static artifact does not depend on it.
 
 ```bash
-cd release/linux-amd64-static
-chmod +x robotops-studio
-./robotops-studio --health-check
-./robotops-studio --port 30001
+cd release/robotops-studio
+./robotops-studio-linuxstatic --health-check
+./robotops-studio-linuxstatic --port 30001
 ```
 
 `--health-check` should exit with code `0`, and the service should listen on `http://127.0.0.1:30001`. When testing robot connectivity, prefer IP addresses; `.local` mDNS resolution may be unavailable in the static runtime.
@@ -339,7 +335,8 @@ Tests are organized by business module, mapping to `documents/test/` test cases:
 | Robot Management | `tests/robot-management.spec.ts` | 19 | TC-E2E-ROB-001 ~ 019, including power control, duplicate aliases, and automatic list recovery |
 | Robot Diagnostics | `tests/robot-diagnostics.spec.ts` | 5 | TC-DIAG-001 ~ 008 |
 | Robot Visualization | `tests/robot-visualization.spec.ts` | 10 | TC-E2E-RV-001 ~ 016, direct/tunnel sessions, reconnect, cleanup, concurrent tabs, Solution switching, mobile controls and live image enlargement |
-| Navigation control | `tests/robot-navigation.spec.ts` | 34 | [TC-E2E-NAV-001 ~ 034](documents/test/robot_navigation_test.md), background tasks, retries, object management, docking, lifting and map matching |
+| Robot Mapping | `tests/robot-mapping.spec.ts` | 9 | [TC-E2E-RM-001 ~ 009](documents/test/robot_mapping_test_cases.md), direct and tunneled monitoring, two runs, partial results and recovery |
+| Navigation control | `tests/robot-navigation.spec.ts` | 44 | [TC-E2E-NAV-001 ~ 044](documents/test/robot_navigation_test.md), background tasks, restart recovery, retries, object management, docking, lifting and map matching |
 | Task Management | `tests/task-management.spec.ts` | 55 | TC-E2E-TASK-001 ~ 022, TC-E2E-STH-001 ~ 002, AE/GGR3/DB3/UAC/BBL suites |
 | Artifact Management | `tests/artifact-management.spec.ts` | 5 | TC-E2E-ART-001 ~ 005 |
 | System Logs | `tests/system-logs.spec.ts` | 7 | TC-E2E-SL-001 ~ 007 |
@@ -360,14 +357,15 @@ Shared fixtures and API utility helpers are in `fixtures/test-fixture.ts`.
 | Set Charging Thresholds | TC-STH-001 ~ TC-STH-006 | Four-threshold D-Bus set, 5 s sleep + GetThresholds read-back verification, validation before SSH, sudo-free single-retry execution, mock, flow integration |
 | Robot Diagnostics | [TC-DIAG-001 ~ 008](documents/test/robot_diagnostics_test_cases.md) | Model-specific instances, mocked WebSocket, range and intensity filters, raw sample counts, stop/retry/close |
 | Robot Visualization | [TC-RV / TC-E2E-RV](documents/test/robot_visualization_test_cases.md) | SSH tunnel lifecycle, session API, page auto/manual connection, cleanup, reference protocol/render regression |
-| Navigation control | [NAV-INT-01 ~ 34](documents/test/robot_navigation_test.md) | Plans, cancellation, recovery, shared map interactions and loopback Marie HTTP, VRS gRPC and SSH tests |
-| E2E (Playwright) | TC-E2E-SOL/ROB/TASK/STH/ART/SL/CROSS/RV/NAV | Browser-based tests against the mock backend |
+| Robot Mapping | [TC-RM / TC-E2E-RM](documents/test/robot_mapping_test_cases.md) | Device state, operation recovery, service baselines, file verification and geometry |
+| Navigation control | [NAV-INT-01 ~ 44](documents/test/robot_navigation_test.md) | Plans, cancellation, recovery, shared map interactions and loopback Marie HTTP, VRS gRPC and SSH tests |
+| E2E (Playwright) | TC-E2E-SOL/ROB/TASK/STH/ART/SL/CROSS/RV/RM/NAV | Browser-based tests against the mock backend |
 
-Test case documents: `documents/test/solution_management_test_cases.md`, `documents/test/artifact_management_test_cases.md`, `documents/test/task_flow_engine_test_cases.md`, `documents/test/cross_module_test_cases.md`, `documents/test/blackbox_log_collection_test_cases.md`, `documents/test/robot_power_control_test_cases.md`, `documents/test/set_thresholds_test_cases.md`, `documents/test/robot_diagnostics_test_cases.md`, `documents/test/robot_visualization_test_cases.md`
+Test case documents: `documents/test/solution_management_test_cases.md`, `documents/test/artifact_management_test_cases.md`, `documents/test/task_flow_engine_test_cases.md`, `documents/test/cross_module_test_cases.md`, `documents/test/blackbox_log_collection_test_cases.md`, `documents/test/robot_power_control_test_cases.md`, `documents/test/set_thresholds_test_cases.md`, `documents/test/robot_diagnostics_test_cases.md`, `documents/test/robot_visualization_test_cases.md`, `documents/test/robot_mapping_test_cases.md`
 
 ## Generating the User Manual
 
-A Playwright-based script automatically generates a comprehensive user manual with screenshots. It navigates through every feature described in `documents/requirements/`, captures real application screenshots, and embeds them as base64 images directly in the markdown — producing a **single self-contained `.md` file** with no external dependencies.
+A Playwright-based script automatically generates a user manual with screenshots of implemented workflows. It captures real application screenshots and embeds them as base64 images directly in the markdown, producing a **single self-contained `.md` file** with no external dependencies.
 
 ### One-Click Generation
 
@@ -399,6 +397,33 @@ The generated manual covers 7 chapters organized by module:
 
 Each section includes a full-page screenshot with a descriptive caption explaining the interface and workflows.
 
+### Robot Mapping
+
+In **Robots**, use **Open robot mapping** beside visualization in the grid or list. Review the [requirements](documents/requirements/robot_mapping_requirements.md), [design](documents/design/robot_mapping_design.md), [screen guide](documents/ui-ux/solution-management/robots/robot-mapping/ui_ux_spec.md) and [acceptance tests](documents/test/robot_mapping_test_cases.md) before field use. Stationary tests cover an ARM64 robot with systemd 237. Moving scans and fault injection still need field verification.
+
+**Before a live run** use a dedicated, stationary Alpha2 with no other operator or task. On a trusted robot network, Studio can connect without configuring SSH host fingerprints or OpenSSH `known_hosts`. Verify the ARM64 Cosmos image, `setsid --wait` support and at least 512 MiB free in each of the home directory, `/mnt/sdcard` and `/opt/cosmos`. Studio uses the built-in SSH account and supplies sudo authentication on standard input. The account needs permission to control VRS, check and recover perception and call Picasso. Studio checks permission to restart a specific mapping service only during recovery. No credential prompt, Linger, temporary systemd service or sudoers change is required on the tested image. The backend package includes `res/mapping-tools.zip`. Preparation checks the pinned package and deploys missing files through SFTP. Monitoring uses a direct read-only WebSocket for SSH port 22 and a leased loopback tunnel for other ports.
+
+**SSH host verification** is optional. If `ROBOTOPS_VISUALIZATION_SSH_HOST_KEYS` is unset or blank, Studio logs a warning on the first mapping SSH connection and continues with normal SSH authentication. To verify host identity, provide a JSON map of registered endpoints to trusted OpenSSH SHA256 fingerprints, for example `{"192.0.2.31:22":"SHA256:<verified fingerprint>"}`. A configured map requires an exact match for every SSH connection, including status checks, commands, SFTP transfers and monitoring tunnels. An empty map (`{}`) blocks them all.
+
+**If Prepare mapping is disabled** with **SSH host key verification failed**, verify the registered address, SSH port and host fingerprint with the robot operator. Correct the launch environment and restart Studio when no operation is active. A direct monitoring WebSocket can connect even when SSH is blocked. Check **SSH connected** and the session status before continuing.
+
+**If an older build shows Remote check failed on entry**, check the running executable against the checksums in `release/robotops-studio/`. When no operation is active, close old Studio processes, launch the current executable, reload the page and select **Check status**. **Last state 2** means Picasso previously finished mapping. The time is the most recent observation. Keep the mapping data directory for service recovery.
+
+Both Robot mapping and Robot Visualization use **Back to Robots** in the top right. Leaving an active mapping session asks for confirmation and keeps the operation running.
+
+**Checking the map stream** starts with the WebSocket status. A non-22 SSH port automatically opens a tunnel to the robot's `127.0.0.1:10081`. Use **WS 10081 · SSH tunnel** to confirm a WebSocket connection. Hover over the status to see the local address. **SSH connected** alone only confirms control access. During collection, check the Local map and Global map update times separately. If the socket is connected but both layers are waiting, use **Check status** to verify active collection. Studio accepts live frames only while monitoring a confirmed run or a read-only collection. A pending operation or a status error can pause display. If the monitor disconnects, use **Reconnect** without starting another run.
+
+**Reconnecting to a robot** uses the current Picasso and VRS states, short-lived operation locks and receipts. Studio ignores old `owner` files and does not read or store the Linux boot ID. When Picasso is idle and VRS is active, select **Check status** to clear a stale local session and prepare again. If the perception process changes, check the live state and prepare again before starting. Keep earlier files before starting. If collection is in progress without a matching local run, Studio shows **Mapping · View only**. End the run from the original session. Coordinate operators before preparing since independent workstations do not reserve the robot across actions.
+
+1. **Prepare mapping** stops VRS, initializes devices as needed and releases old localization sessions over gRPC. Studio waits for Pivot and DaVinci to become idle and verifies that Picasso is free. A previous state of 2 or 3 can remain visible when **Start mapping** becomes available. The first preparation uploads verified tools. Further preparations reuse them. Preserve existing map files before confirming.
+   If you see **Picasso exception** with **Last state 4**, confirm the robot is stationary and free of tasks before preparing again. This restarts Picasso after clearing localization. Studio restarts Pivot or DaVinci only when that service accepted a stop request and remains busy. Recovery can take several minutes. If a check fails, use **Copy diagnostics**, correct the reported condition and select **Check status**. This only reads the device. Further rounds reuse the prepared services.
+2. **Start mapping** calls Picasso `StartMapping` directly over the robot's local D-Bus. The monitor opens after the robot confirms collection. If the device stays in state 2 after a failed start, recheck the previous run before exporting it. State 4 invalidates the live run. Local copies remain available. Use **Measure** to pick two points, **Clear** to reset and Esc to leave measurement. Check each layer's age. A missing monitor does not imply that collection has stopped.
+3. Stop robot motion separately. Confirm **End mapping** once. Studio sends one `StopMapping` call and waits up to 15 minutes for its reply. You can hide progress or leave and reopen the page. If Studio shows **Waiting for device receipt**, keep the job running. If the outcome is unclear, use **Check status**. After an SSH disconnect or backend restart Studio checks the pending operation without sending another command. If the device has accepted a command but its state is still changing, wait for verification. If the device is still collecting or saving and the outcome is unclear, check it on site before continuing.
+4. Inspect **Preview PNG** and use **Download map** for the sketch ZIP. Verify that the browser saved it before accepting a new run. Results can be partial. Studio rejects replaced files and files written before the save request. Retry a failed transfer after inspecting status.
+5. When all rounds are complete, confirm **Exit & restore services**. Only VRS stopped by this session and originally active is restarted. Check the resulting service status. Leaving the page alone keeps the session open. If SSH disconnects during exit, select **Check status**. Studio checks VRS and perception before completing the exit. Retry the exit manually only if restoration is still needed. Verified results remain available after inspection. Preparing again after exit resets the round counter. Save any needed results first. A new run stays blocked until restoration succeeds.
+
+For local verification run `npx playwright test tests/robot-mapping.spec.ts` from `src/e2e-test`. The suite supplies synthetic monitoring frames. The mock backend alone simulates control and saved files.
+
 ### Robot Visualization
 
 In the Robots grid or list, click **Open robot visualization** next to Diagnostics. The page replaces the Robots workspace. Its title shows `robot_visualization`, robot alias, address, SSH port, WebSocket port `10081`, and ThingId once available. The read-only monitoring stream connects automatically. Disconnect closes the visualization WebSocket and clears the latest display data. Connect can reuse the existing SSH tunnel. Leaving or reloading the page closes the tunnel.
@@ -407,7 +432,7 @@ In **Imagery**, turn on **Camera**, **Top camera** or **Depth**. Once a frame ap
 
 **Navigation continues after closing the browser.** Point to point, Loop and Random run on the Studio backend once accepted. Disconnecting the view, refreshing, closing the browser or switching solutions leaves the task running. Keep the backend running and the robot supervised. Return to the original solution and robot to see the phase, target, point and round, and use **Stop navigation** even when the Inspector is collapsed. A different registration for the same device can only observe the running task.
 
-After a backend restart, Studio clears previous navigation tasks and their stop alerts. Startup sends no cancellation requests to the robot. On a live robot, verify on site that the robot is idle and any queued work has ended before starting a new task. Reopen the visualization to register a new live navigation session.
+**If the event stream drops**, Studio blocks new navigation and keeps unresolved stop alerts visible. It reconnects automatically, including after an HTTP 500 or a stalled connection. The default heartbeat timeout is 15 seconds. Once Studio confirms a backend restart, it clears the previous navigation status, stop alerts and **Retry stop** controls, then loads the new backend's state. If a stop or revoke request fails, an empty list or an idle snapshot alone cannot clear the alert. Studio checks the original task or creation request before accepting a terminal result. Startup and reconnection send no motion or cancellation requests to the robot. On a live robot, verify on site that the robot is idle and any queued work has ended before starting a new task. Reopen the visualization to register a new live navigation session.
 
 **Live robot commissioning** starts in normal mode. Run the executable without `--mock` and use the local Studio address. Enable Global Map and turn on Inspector → Navigation control. The latest `slam_pose.sketch_id` must match exactly one Marie vector's `sketch_ids`. The first valid pose triggers a retry if needed. If `MAP_UNVERIFIED` persists, check localization and the active map association before refreshing. Turning on the panel and selecting points do not send commands.
 
@@ -415,7 +440,7 @@ Use a dedicated, authorized test area. Verify robot identity, map alignment, loc
 
 **Live robot** identifies a real device. Check your target, route and object associations before clicking **Start navigation**. The button submits immediately. The backend needs Marie HTTP 10039, VRS gRPC 10066 and visualization WS 10081. Navigation connects directly for SSH port `22`. For any other SSH port, including `10081`, the backend opens independent SSH tunnels as needed. A pose can take about five seconds to arrive. Studio checks the two-second freshness window from receipt on the backend, independently of the robot’s wall clock. After undocking, Studio requests a new pose to verify departure. If you see **Stop unconfirmed**, treat the robot as potentially moving and verify it on site. A queued request may still run after a refused cancellation.
 
-**Navigation control** appears in the Inspector below Robot State. Click a name on the map or press Enter to select a row and switch to Point to point. Checked rows stay selected. The **Simulation** badge identifies simulated points.
+**Navigation control** appears in the Inspector below Robot State. Click a name on the map or press Enter to select a row and switch to Point to point. Checked rows stay selected. The **Select all** checkbox includes points outside the visible list. A dash indicates partial selection. Click or press Space to select all, then repeat to clear. Shift-click to invert the selection. The adjacent **Show points on map** switch is on by default each time you open Robot Visualization. Turn it off to hide the navigation markers and labels while keeping the point list, selections and current task available. The **Simulation** badge identifies simulated points.
 
 - **Point to point** uses the highlighted row. **Loop** follows checked points in list order for the specified number of rounds. Set rounds to 0 to continue until stopped. **Random** visits each checked point once. Loop and Random require at least two points.
 - Click **Start navigation** to submit. Editing a selection changes the next plan. A replacement waits for confirmation that the previous task has ended. Set **Retries** from 0 to 10. The default of 3 allows four attempts per visit for recoverable navigation failures. Check the stage, last error and attempt history if execution fails.
@@ -434,7 +459,7 @@ From `src/e2e-test`, run `npx playwright test tests/robot-navigation.spec.ts` fo
 
 SSH port `22` robots connect directly to `ws://<address>:10081`. For other SSH ports the backend uses the configured robot SSH credentials to forward `127.0.0.1:<localPort>` to the robot's `127.0.0.1:10081`. It prefers local port `10081` and selects a free port when occupied. Open RobotOps on the backend's workstation using `localhost` or a loopback address. The page cancels its tunnel when it closes, including while SSH is starting; its 90-second heartbeat lease covers undelivered close requests. View switches do not reuse a previous robot, and camera streams start off on each entry. Saved Robots is intentionally removed.
 
-Visualization and navigation share the SSH host verification setting. Set `ROBOTOPS_VISUALIZATION_SSH_HOST_KEYS` to a JSON map from each registered `host:port` to its trusted OpenSSH `SHA256:` fingerprint. With a map configured, every tunnel requires a matching entry. An empty map (`{}`) blocks all SSH tunnels. If the variable is unset or blank, Studio logs a warning and opens tunnels without verifying the host key. Use this mode only on a trusted robot network. See the [visualization design](documents/design/robot_visualization_design.md) and [navigation design](documents/design/robot_navigation_design.md).
+Visualization, navigation and mapping share the SSH host verification setting. Set `ROBOTOPS_VISUALIZATION_SSH_HOST_KEYS` to a JSON map from each registered `host:port` to its trusted OpenSSH `SHA256:` fingerprint. With a map configured, every tunnel requires a matching entry. An empty map (`{}`) blocks all SSH tunnels. If the variable is unset or blank, Studio logs a warning and opens tunnels without verifying the host key. Use this mode only on a trusted robot network. See the [visualization design](documents/design/robot_visualization_design.md) and [navigation design](documents/design/robot_navigation_design.md).
 
 ### Robot Diagnostics
 
@@ -503,7 +528,7 @@ This ensures the manual screenshots always reflect the current application state
 | `POST` | `/api/flows/batch/pause` | Batch pause (body: `{ ids: string[] }`) |
 | `POST` | `/api/flows/batch/resume` | Batch resume (body: `{ ids: string[] }`) |
 | `POST` | `/api/flows/batch/stop` | Batch stop and delete (body: `{ ids: string[] }`) |
-| `GET` | `/api/flows/events` | SSE endpoint for real-time flow/task state updates |
+| `GET` | `/api/sse` | Shared event stream for robots, task flows, mapping and navigation |
 
 ## Technology Stack
 

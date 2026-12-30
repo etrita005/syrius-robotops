@@ -19,6 +19,7 @@ import {
   ArrowsVertical,
   Grid,
   List,
+  Map as MapIcon,
   Power,
   Restart,
   SortAscending,
@@ -45,6 +46,7 @@ import { useToast } from "../../hooks/useToast.js";
 interface RobotsViewProps {
   solutionId: string;
   onBackToSolutions?: () => void;
+  onOpenMapping?: (robotId: string) => void;
   onOpenVisualization?: (robotId: string) => void;
 }
 
@@ -72,7 +74,7 @@ function storeViewMode(mode: ViewMode) {
   }
 }
 
-export default function RobotsView({ solutionId, onBackToSolutions, onOpenVisualization }: RobotsViewProps) {
+export default function RobotsView({ solutionId, onBackToSolutions, onOpenVisualization, onOpenMapping }: RobotsViewProps) {
   const { activeMeta } = useActiveSolution();
   const {
     robots,
@@ -137,6 +139,22 @@ export default function RobotsView({ solutionId, onBackToSolutions, onOpenVisual
       onClick={(event) => {
         event.stopPropagation();
         onOpenVisualization?.(robot.id);
+      }}
+    />
+  );
+
+  const mappingButton = (robot: RobotDefinition) => (
+    <Button
+      kind="ghost"
+      size="sm"
+      hasIconOnly
+      renderIcon={MapIcon}
+      iconDescription="Open robot mapping"
+      tooltipPosition="top"
+      data-testid={`robot-mapping-button-${robot.id}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpenMapping?.(robot.id);
       }}
     />
   );
@@ -450,6 +468,7 @@ export default function RobotsView({ solutionId, onBackToSolutions, onOpenVisual
               />
               {diagnosticsButton(robot)}
               {visualizationButton(robot)}
+              {mappingButton(robot)}
             </div>
           </div>
         ))}
@@ -555,6 +574,7 @@ export default function RobotsView({ solutionId, onBackToSolutions, onOpenVisual
           />
           {diagnosticsButton(r)}
           {visualizationButton(r)}
+          {mappingButton(r)}
           <Button kind="ghost" size="sm" onClick={() => openDetail(r)}>
             Details
           </Button>

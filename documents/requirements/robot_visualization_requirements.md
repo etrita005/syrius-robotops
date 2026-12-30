@@ -26,7 +26,7 @@ Inspector 中独立的[导航控制](robot_navigation_requirements.md)沿用此�
 | --- | --- |
 | FR-RV-001 | 机器人网格卡片和列表行的操作区均应提供 robot_visualization 图标按钮，位置紧邻 Diagnostics 图标按钮。两个按钮不得触发机器人详情、删除、关机或重启操作。 |
 | FR-RV-002 | 原 `Diagnostics` 文字按钮改为图标按钮，继续打开现有诊断浮窗，诊断行为不变。Diagnostics 和 robot_visualization 图标按钮均须有英文 tooltip、可访问名称和键盘焦点样式。 |
-| FR-RV-003 | robot_visualization 使用应用内独立页面，不得使用 Modal、Drawer 或其他浮窗，不新增顶层导航项。页面属于当前 Solution，必须能够从面包屑或返回操作回到原机器人列表。 |
+| FR-RV-003 | robot_visualization 使用应用内独立页面，不得使用 Modal、Drawer 或其他浮窗，不新增顶层导航项。页面属于当前 Solution，通过页头右侧与建图页共用的 Back to Robots 按钮返回原机器人列表，按钮显示文字及左箭头。 |
 | FR-RV-004 | 页面上下文必须携带 `solutionId` 和 `robotId`。机器人不存在、Solution 不匹配或上下文无效时，不得发起 WebSocket 或 SSH 连接，应显示错误并提供返回入口。 |
 | FR-RV-005 | 页面标题必须包含功能名 `robot_visualization`、机器人名称（`alias`）、机器人 IP/主机地址和 SSH 端口；还应标明 WebSocket 端口 `10081`。已获取 `thingsId` 时追加 `ThingId: <值>`，未获取时省略整个 ThingId 项，不显示占位符。当前机器人数据或 SSE 后续补齐 ThingId 时，标题应同步更新。 |
 | FR-RV-006 | 页面连接区自动填入当前机器人的 IP/主机地址和机器人 WebSocket 端口 `10081`。为保证页面与隧道目标一致，这两个值在集成页面中只读；手动连接能力指用户可主动执行 Connect，而不是切换到其他机器人。 |

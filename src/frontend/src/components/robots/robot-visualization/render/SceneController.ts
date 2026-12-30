@@ -174,7 +174,7 @@ export class SceneController {
     if (this.disposed) return;
     if (topic === "nav_global_map" && sample.status !== "valid") {
       this.globalMapReady = false;
-      this.navigationLayer.clear();
+      this.setNavigation(this.navigation);
     }
     if (sample.status === "waiting" || sample.status === "cleared") {
       this.clearTopic(topic);
@@ -256,7 +256,10 @@ export class SceneController {
     if (this.disposed) return;
     this.navigation = nav;
     const map = this.configs.global_map;
+    const hadPoints = this.navigationLayer.hasPoints;
     this.navigationLayer.update(this.globalMapReady && map?.visible && map.opacity > 0 ? nav : undefined);
+    // The preserved WebGL buffer must lose its dots in the same commit as the DOM labels.
+    if (hadPoints && !this.navigationLayer.hasPoints) this.render();
   }
 
   toggleNavigationCluster(id?: string): void {
@@ -663,7 +666,7 @@ export class SceneController {
       this.camera.position.y = this.currentPose.y;
     }
     this.renderer.render(this.scene, this.camera);
-    if (this.navigation?.points.length) {
+    if (this.navigationLayer.hasPoints) {
       const robot = this.robotLayer.group;
       const markers = this.markerLayers.get("map_markers");
       const vertex = markers?.visible && markers.geometry.getAttribute("position");

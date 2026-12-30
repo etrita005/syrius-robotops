@@ -108,7 +108,7 @@
 | ID | 需求 | 操作 | 预期 |
 | --- | --- | --- | --- |
 | TC-E2E-RV-001 | FR-RV-001、002 | 分别在 Grid/List 悬停、聚焦并点击 Diagnostics 与可视化图标 | 不显示 Diagnostics 文字按钮；tooltip 和可访问名称正确；诊断浮窗仍正常；可视化打开独立页面而非 Modal，且不打开详情。 |
-| TC-E2E-RV-002 | FR-RV-003～007、010 | 从 Direct 机器人进入页面，等待 mock WebSocket open 和 publish | 面包屑与完整标题正确；无 ThingId 占位问题；字段自动填入；自动 CONNECTED；未调用隧道创建实现；地图/Topic 数据更新。 |
+| TC-E2E-RV-002 | FR-RV-003～007、010 | 从 Direct 机器人进入页面，等待 mock WebSocket open 和 publish | 页头右侧 Back to Robots 为带左箭头的 Carbon 小号 ghost 按钮。面包屑与完整标题正确。无 ThingId 占位问题；字段自动填入；自动 CONNECTED；未调用隧道创建实现；地图/Topic 数据更新。 |
 | TC-E2E-RV-003 | FR-RV-005～007、011 | 从 SSH 10053 机器人进入页面 | 标题显示 SSH 10053、WS 10081 和 ThingId；前端先 POST session，再连接返回的 `ws://127.0.0.1:10081`；Tunnel READY 后自动 CONNECTED。 |
 | TC-E2E-RV-004 | FR-RV-008、009、015 | 在隧道页面 Disconnect，等待多个重连/心跳周期，再 Connect | IDLE 后最新机器人数据和旧画面清空，无自动重连；heartbeat 继续且 tunnel 仍 READY；Connect 复用原 URL，重新收到数据后恢复画面与订阅统计。 |
 | TC-E2E-RV-005 | FR-RV-003、004、014 | 返回 Robots 或用工作区切换控件切到含相同 robotId 的克隆 Solution | WebSocket/heartbeat 停止，按页面标识发送关闭请求；旧页面清空且新 Solution 不会自动连接。 |

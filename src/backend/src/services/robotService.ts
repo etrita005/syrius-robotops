@@ -450,6 +450,16 @@ export class RobotService {
     return stored;
   }
 
+  *knownRobotEndpoints() {
+    for (const [solutionId, robots] of this.solutionRobots) {
+      for (const { id, address, port } of robots.values()) {
+        const value = this.memStore.getCacheMeta(buildRobotInfoKey(solutionId, id))?.payload?.value as RobotBasicInfo | undefined;
+        if (value?.thingsId) yield { address, port, thingsId: value.thingsId.trim() };
+      }
+    }
+  }
+
+  guardIdentity?: (solutionId: string, robotId: string) => void;
   onIdentityChange?: (solutionId: string, robotId: string) => void;
 
   async update(
@@ -507,6 +517,7 @@ export class RobotService {
       updatedAt: new Date().toISOString(),
     };
 
+    if (current.address !== updated.address || current.port !== updated.port) this.guardIdentity?.(solutionId, robotId);
     await this.obs.putJson(`v1/solutions/${solutionId}/robots/${robotId}`, updated);
 
     existingRobots.set(robotId, updated);
@@ -537,6 +548,7 @@ export class RobotService {
       throw new RobotNotFoundError(robotId);
     }
 
+    this.guardIdentity?.(solutionId, robotId);
     await this.obs.deletePath(`v1/solutions/${solutionId}/robots/${robotId}`);
 
     this.solutionRobots.get(solutionId)?.delete(robotId);

@@ -49,7 +49,7 @@ http://127.0.0.1:<port>
 │                         pkg packaging pipeline               │
 │                                  │                           │
 │                                  ▼                           │
-│                         release/<platform>/                  │
+│                         release/robotops-studio/                  │
 └──────────────────────────────────────────────────────────────┘
                                   │
                                   ▼
@@ -87,7 +87,10 @@ src/
 ├── package.json                     # 新增：产品级构建编排入口
 ├── scripts/                         # 新增：跨前后端构建与发布脚本
 │   ├── prepare-frontend-assets.ts
-│   ├── compress-binaries.ts
+│   ├── package-binaries.ts
+│   ├── release-targets.ts
+│   ├── release.ts
+│   ├── release.test.ts
 │   └── verify-release.ts
 ├── frontend/
 │   ├── package.json
@@ -166,12 +169,13 @@ npm run package:all
   "workspaces": ["frontend", "backend"],
   "scripts": {
     "build:frontend": "npm --workspace frontend run build",
-    "prepare:assets": "tsx scripts/prepare-frontend-assets.ts",
+    "prepare:assets": "node --import tsx scripts/prepare-frontend-assets.ts",
     "build:backend": "npm --workspace backend run build",
     "package:pkg": "npm --workspace backend run package:pkg",
-    "compress": "tsx scripts/compress-binaries.ts",
-    "verify": "tsx scripts/verify-release.ts",
-    "package:all": "npm run build:frontend && npm run prepare:assets && npm run build:backend && npm run package:pkg && npm run compress && npm run verify"
+    "compress": "npm run package:pkg",
+    "test:packaging": "node --import tsx scripts/release.test.ts",
+    "verify": "node --import tsx scripts/verify-release.ts",
+    "package:all": "npm run build:frontend && npm run prepare:assets && npm run build:backend && npm run package:pkg && npm run verify"
   }
 }
 ```
@@ -186,7 +190,7 @@ src/package.json package:all
   ├─ 1. npm --workspace frontend run build
   │     └─ 输出 src/frontend/dist
   │
-  ├─ 2. tsx scripts/prepare-frontend-assets.ts
+  ├─ 2. npm run prepare:assets
   │     ├─ 扫描 src/frontend/dist
   │     ├─ 生成 asset-manifest.json
   │     └─ 复制内嵌资产到 src/backend/dist-static
@@ -195,19 +199,12 @@ src/package.json package:all
   │     └─ 输出 src/backend/dist
   │
   ├─ 4. npm --workspace backend run package:pkg
-  │     └─ pkg dist/index.js --config pkg.config.json
-  │
-  ├─ 5. tsx scripts/compress-binaries.ts
-  │     └─ 按配置压缩 release/robotops-studio 中的各平台二进制
-  │
-  └─ 6. tsx scripts/verify-release.ts
-        ├─ release/windows-amd64/robotops-studio.exe
-        ├─ release/macos-amd64/robotops-studio
-        ├─ release/linux-amd64/robotops-studio
-        ├─ release/linux-amd64-static/robotops-studio
-        ├─ 校验产物存在
-        ├─ 校验可执行位
-        └─ 当前宿主平台执行基础启动或 health check
+  │     ├─ 清理六个同名中间文件，按配置压缩内嵌资源并完成 macOS 签名
+  │     └─ 六个 pkg 产物进入 release/.robotops-studio-build/
+  └─ 5. npm run verify
+        ├─ 检查并整理六个可执行文件和示例配置
+        ├─ 计算各可执行文件的 SHA-256
+        └─ 交付到 release/robotops-studio/
 ```
 
 ### 5.3 pkg 目标配置
@@ -217,15 +214,17 @@ src/package.json package:all
 ```text
 node24-win-x64
 node24-macos-x64
+node24-macos-arm64
 node24-linux-x64
 node24-linuxstatic-x64
+node24-linux-arm64
 ```
 
 `node24-linux-x64` 依赖 glibc >= 2.28，适用于 Ubuntu 20.04+、Debian 10+ 等较新发行版。`node24-linuxstatic-x64` 不依赖系统 glibc，适用于 Ubuntu 18.04（glibc 2.27）及其他旧 glibc 发行版。
 
-当前未配置 macOS arm64 / Linux arm64 目标；如需 arm64 产物，增加 `node24-macos-arm64` / `node24-linux-arm64`（或对应的 linuxstatic target），并先验证 base binary 可稳定下载或缓存，避免构建机长时间源码编译 Node.js。
+准备打包环境时核对六个目标的基础二进制均可下载或已缓存。无字节码构建可避免通过目标平台的 Node 运行时编译应用字节码。
 
-### 5.4 pkg 配置草案
+### 5.4 pkg 配置
 
 ```json
 {
@@ -239,10 +238,12 @@ node24-linuxstatic-x64
     "targets": [
       "node24-win-x64",
       "node24-macos-x64",
+      "node24-macos-arm64",
       "node24-linux-x64",
-      "node24-linuxstatic-x64"
+      "node24-linuxstatic-x64",
+      "node24-linux-arm64"
     ],
-    "outputPath": "../../release/robotops-studio"
+    "outputPath": "../../release/.robotops-studio-build"
   }
 }
 ```
@@ -253,7 +254,7 @@ node24-linuxstatic-x64
 - `dist-static/**/*` 为从前端 `dist` 复制来的静态资源目录，作为 pkg asset 进入二进制快照文件系统。
 - `res/**/*` 为后端运行时需要访问的脚本和配置文件，同样作为 pkg asset 内嵌。
 - 入口文件由打包命令显式指定，例如 `pkg dist/index.js --config pkg.config.json`。
-- 多目标构建时，pkg 自动追加平台后缀；Linux 动态产物为 `robotops-studio-linux`，Linux 静态产物为 `robotops-studio-linuxstatic`。
+- 多目标构建时，pkg 以平台和架构区分中间文件。`release-targets.ts` 将它们映射到第 12 节的文件名。
 - 若使用生成的 `embeddedAssets.ts` 将资源转成 TypeScript 常量，则 `assets` 可减少，仅保留必要运行资产。
 
 ---
@@ -680,38 +681,15 @@ configureLogger({
 
 ### 11.1 压缩策略
 
-推荐使用可选压缩层，构建脚本通过环境变量控制：
+`package-binaries.ts` 在写入快照偏移和签名之前使用 `pkg --compress GZip` 压缩内嵌内容。这样跨平台构建无需单独安装 UPX，产物签名完成后不再改写可执行文件。`npm run compress` 作为兼容入口重新生成中间文件。
 
-```text
-PACKAGE_COMPRESS=auto|on|off
-```
-
-默认值：`auto`。
-
-| 模式 | 行为 |
+| PACKAGE_COMPRESS | 行为 |
 |------|------|
-| `on` | 压缩工具不可用或压缩失败时构建失败 |
-| `off` | 跳过压缩 |
-| `auto` | 有可用压缩工具则压缩；不可用则记录明确 warn 并继续 |
+| `auto`（默认） | 压缩构建失败时报告原因，清除本次中间产物，重试一次无压缩构建。 |
+| `on` | 要求启用 GZip，失败即中止。 |
+| `off` | 禁用压缩，直接构建。 |
 
-### 11.2 压缩工具
-
-优先采用项目本地 npm 依赖或无需系统安装的方式。可选方案：
-
-1. 使用 npm 本地依赖封装 UPX 二进制。
-2. 使用平台内置压缩发布包，但不改变单文件可执行本体。
-3. 若无法稳定跨平台压缩，则保留未压缩二进制并记录体积。
-
-不得在构建脚本中自动执行系统级安装。
-
-### 11.3 压缩后校验
-
-每个压缩后的产物需校验：
-
-- 文件存在且大小大于 0。
-- 非 Windows 产物有可执行权限。
-- 当前宿主平台对应产物可执行 `--version` 或 `--health-check`。
-- 压缩后文件大小不大于压缩前；若变大，保留压缩前版本并记录 warn。
+不接受其他值。验收应覆盖默认和关闭压缩两种模式，比较交付体积并实际启动可运行的平台版本。
 
 ---
 
@@ -721,18 +699,15 @@ PACKAGE_COMPRESS=auto|on|off
 
 ```text
 release/
-├── windows-amd64/
-│   ├── robotops-studio.exe
-│   └── config.example.json
-├── macos-amd64/
-│   ├── robotops-studio
-│   └── config.example.json
-├── linux-amd64/
-│   ├── robotops-studio
-│   └── config.example.json
-└── linux-amd64-static/
-    ├── robotops-studio
-    └── config.example.json
+└── robotops-studio/
+    ├── robotops-studio-win.exe       # Windows x64
+    ├── robotops-studio-macos         # macOS Intel
+    ├── robotops-studio-macos-arm64   # macOS Apple Silicon
+    ├── robotops-studio-linux         # Linux x64
+    ├── robotops-studio-linuxstatic   # Linux x64 static
+    ├── robotops-studio-linux-arm64   # Linux ARM64
+    ├── config.example.json
+    └── robotops-studio-binaries-SHA256SUMS.txt
 ```
 
 ### 12.2 config.example.json
@@ -765,23 +740,9 @@ release/
 
 ### 12.3 文件命名
 
-pkg 原始输出使用目标平台后缀：
+`verify-release.ts` 验证六个中间文件后，按统一交付目录中的文件名发布。Windows 及三个原有 Unix 文件名继续可直接使用。ARM64 文件名带架构。交付目录中的用户配置与数据由程序管理，构建只替换二进制、示例配置及校验清单。
 
-```text
-robotops-studio-win.exe
-robotops-studio-macos
-robotops-studio-linux
-robotops-studio-linuxstatic
-```
-
-整理到平台目录后统一命名为：
-
-- Windows：`robotops-studio.exe`
-- macOS：`robotops-studio`
-- Linux 动态：`linux-amd64/robotops-studio`
-- Linux 静态：`linux-amd64-static/robotops-studio`
-
-macOS 产物发布前应完成 ad-hoc 签名。macOS 构建机使用 `codesign -f --sign - <executable>`；Linux 构建机可使用 `ldid -Cadhoc -S <executable>`。
+macOS 产物发布前须完成 ad-hoc 签名。在 macOS 构建机上提供 `codesign`，或在其他平台构建进程的 PATH 中提供本地 `ldid`。发布前检查签名区域是否存在，跨平台验收另行检查签名内容。
 
 ---
 
@@ -838,17 +799,9 @@ fs.readFile(path.join(base, dynamicName)); // 未纳入 assets 时
 
 ### 14.1 构建期验证
 
-`verify-release.ts` 执行以下检查：
+`verify-release.ts` 在临时目录逐个检查 PE、ELF、Mach-O 格式及 CPU 架构，区分 Linux 静态与动态程序，检查 macOS 签名区域。校验静态资源清单中各文件的 SHA-256，并检查每个程序都包含本次清单、前端资源及建图工具包。支持原始字节和 GZip 两种形式。匹配宿主的平台产物还会执行 `--health-check`，检查内嵌首页和建图工具包。
 
-```text
-for each target:
-  assert release/<target>/robotops-studio(.exe) exists
-  assert file size > 0
-  assert config.example.json exists
-  assert no node_modules in release/<target>
-  assert no dist directory in release/<target>
-  assert non-windows executable mode includes x bit
-```
+全部通过后，备份需要替换的文件，逐个发布，校验清单最后替换。替换失败时按逆序恢复原文件并清除本次新增文件，回滚失败时保留备份并输出路径。只操作目标文件名，保留用户配置、数据和日志。用 `npm --prefix src run test:packaging` 检查六个目标、架构误用、签名缺失、缺少当前资产、保留用户文件及发布失败回滚。
 
 ### 14.2 当前宿主平台启动验证
 
@@ -920,7 +873,7 @@ Ubuntu 18.04 额外验收：
 3. 静态资源访问基于 manifest 白名单，禁止目录穿越。
 4. 配置日志脱敏，禁止输出密钥、密码、Token。
 5. `config.example.json` 不包含真实密钥。
-6. release 目录不得包含 `.env`、真实 `config.json`、凭据文件或开发缓存。
+6. 对外分发仅包含第 12 节规定的文件，不包含用户在本地生成的 `config.json`、日志、数据或凭据。
 7. 打包脚本只使用项目本地依赖，不执行系统级安装。
 
 ---
@@ -974,18 +927,18 @@ Ubuntu 18.04 额外验收：
 - 增加后端 TypeScript build 配置。
 - 增加 `src/package.json` 编排入口与本地 `pkg` 依赖。
 - 增加后端 `pkg.config.json`。
-- 通过 `src/package.json` 的 `package:all` 生成配置中定义的目标平台原始二进制（当前为 Windows x64、macOS x64、Linux x64 动态、Linux x64 静态）。
+- 通过 `src/package.json` 的 `package:all` 生成配置中定义的目标平台原始二进制（Windows x64、macOS Intel 与 Apple Silicon、Linux x64 动态与静态、Linux ARM64）。
 
 ### 阶段四：压缩与发布目录
 
-- 实现 `compress-binaries.ts`。
-- 实现 `assembleReleaseDirs()`。
+- 通过 `package-binaries.ts` 控制压缩和打包。
+- 将各目标产物统一交付到 `release/robotops-studio/`。
 - 生成 `config.example.json`。
 - 实现 `verify-release.ts`。
 
 ### 阶段五：跨平台验收
 
-- 在 Windows、macOS Intel、Linux amd64（glibc >= 2.28）、Linux amd64 static（Ubuntu 18.04）上执行手工验收；如启用 arm64 目标，再补充对应平台。
+- 在 Windows x64、macOS Intel 与 Apple Silicon、Linux x64 与 ARM64 动态和 Linux x64 静态平台执行运行验收。
 - 修复 pkg assets、权限、路径分隔符、压缩兼容性问题。
 - 固化 CI 或本地发布流程。
 
