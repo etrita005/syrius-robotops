@@ -50,7 +50,7 @@ export function createNavigationRoutes(service: NavigationService, peer?: (conte
     if (error instanceof AppError) return c.json({ error: error.code, message: error.message }, error.statusCode);
     return c.json({ error: 'DEVICE_UNAVAILABLE', message: 'Navigation unavailable' }, 503);
   });
-  router.get('/api/navigation/alerts', async (c) => c.json(await service.restoreAlerts()));
+  router.get('/api/navigation/alerts', (c) => c.json(service.alerts()));
   const objectFields = ['kind', 'carrierType', 'installPointWkt', 'footprintWkt', 'perceptionWkt', 'kinematicsText'];
   router.get('/api/site-objects', (c) => c.json(service.catalog.list()));
   router.post('/api/site-objects', async (c) =>

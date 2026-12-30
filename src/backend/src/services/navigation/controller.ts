@@ -13,8 +13,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '../../logger/index.js';
 import { digest, NavigationError, readPoints, safeTarget, sameMap, type Snapshot } from './points.js';
-import type { Action, Binding, DeviceEvent, LiveView, NavigationAdapter, Point, ReceivedPose } from './types.js';
-import type { PendingStore, Scope } from './pending.js';
+import type { Action, Binding, DeviceEvent, LiveView, NavigationAdapter, Point, ReceivedPose, Scope } from './types.js';
 
 const log = createLogger('NavigationController');
 type Mode = 'single' | 'loop' | 'random';
@@ -159,7 +158,6 @@ export class NavigationController {
   private readonly revoked = new Set<string>();
   private readonly requests = new Map<string, { signature: string; response: object }>();
   private readonly unsubscribe: () => void;
-  private recovered?: Scope;
   private revision = Date.now() * 1000;
 
   constructor(
@@ -167,7 +165,6 @@ export class NavigationController {
     readonly device: NavigationAdapter,
     private binding: Binding | null,
     private readonly motion: boolean,
-    private readonly store: PendingStore,
     private readonly publish: () => void,
     private readonly random = Math.random,
     private readonly time = clock,
@@ -178,26 +175,6 @@ export class NavigationController {
     this.write = last?.state === 'sending' ? { ...last, state: 'unknown' } : last;
     this.revision = Math.max(this.revision, priorRevision + 1);
     this.unsubscribe = device.subscribe((event) => this.event(event));
-    const pending = store.records.get(key);
-    if (pending) {
-      this.recovered = { solutionId: pending.solutionId, robotId: pending.robotId };
-      this.plan = {
-        retryCount: 0,
-        chargers: [],
-        links: new Map(),
-        id: pending.taskId,
-        mode: 'single',
-        points: [pending.target],
-        round: 1,
-        rounds: 1,
-        cursor: 0,
-      };
-      this.behavior = pending.behaviorId;
-      this.phase = pending.phase ?? 'Navigate';
-      this.state = 'Unconfirmed';
-      this.reason = this.error = 'RECOVERY_REQUIRED';
-      void this.check(pending.behaviorId, this.attempt);
-    }
   }
 
   private get active() {
@@ -210,7 +187,7 @@ export class NavigationController {
     return this.plan?.points[this.plan.cursor] ?? null;
   }
   get owner(): Scope | undefined {
-    return this.taskOwner ?? this.recovered;
+    return this.taskOwner;
   }
 
   status(scope: Scope) {
@@ -533,21 +510,6 @@ export class NavigationController {
       if (active !== null) throw new NavigationError(409, 'EXTERNAL_BEHAVIOR');
       this.checkPose(pose);
       const behaviorId = randomUUID();
-      const { robotId, solutionId } = this.taskOwner!;
-      this.store.save({
-        robotId,
-        solutionId,
-        behaviorId,
-        taskId: plan.id,
-        target,
-        deviceKey: this.key,
-        phase: this.phase,
-      });
-      // A slow durable write must not make an old pose fresh.
-      if (!this.allowed || !this.freshPose(pose)) {
-        this.store.clear(this.key);
-        return this.halt('PRECONDITION_EXPIRED');
-      }
       this.behavior = behaviorId;
       this.settled = false;
       try {
@@ -556,7 +518,8 @@ export class NavigationController {
         if (this.stopped || this.behavior !== behaviorId) return;
         if (error instanceof NavigationError && error.code === 'VRS_NOT_READY') {
           this.candidate = undefined;
-          if (this.clearBehavior()) this.fail('dispatch', error.code);
+          this.clearBehavior();
+          this.fail('dispatch', error.code);
           return;
         }
         if (this.active) this.halt('SEND_UNKNOWN');
@@ -598,7 +561,7 @@ export class NavigationController {
     } else if (event.type === 'result') {
       if (!Number.isInteger(event.errorCode)) return this.halt('INVALID_RESULT');
       if (!this.active) return this.confirm();
-      if (!this.clearBehavior()) return;
+      this.clearBehavior();
       const plan = this.plan!;
       if (event.errorCode === 9004) return this.update('Stopped', 'NAVIGATION_CANCELED');
       if (!(event.success ?? event.errorCode === 0))
@@ -888,23 +851,16 @@ export class NavigationController {
     this.update('Unconfirmed', code, code);
   }
   private clearBehavior() {
-    try {
-      this.store.clear(this.key);
-    } catch {
-      this.uncertain(this.attempt, 'PERSISTENCE_ERROR');
-      return false;
-    }
     this.attempt++;
     this.stopTimer?.();
     this.stopDeadline = undefined;
     this.segment = this.behavior = undefined;
-    return true;
   }
   private confirm() {
     // A terminal event can run before an overdue timer in the same event loop turn.
     if (this.state === 'Stopping' && this.stopDeadline !== undefined && this.time.now() >= this.stopDeadline)
       this.uncertain(this.attempt, 'STOP_TIMEOUT');
-    if (!this.clearBehavior()) return;
+    this.clearBehavior();
     const next = this.candidate;
     this.candidate = undefined;
     if (next && this.allowed) {

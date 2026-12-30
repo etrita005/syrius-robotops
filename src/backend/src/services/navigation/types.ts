@@ -1,3 +1,4 @@
+export type Scope = { solutionId: string; robotId: string };
 export type Point = { id: string; name: string; x: number; y: number };
 export type RawPoint = { name?: unknown; x?: unknown; y?: unknown };
 export type Binding = { deviceKey: string; vectorId: string; mapRevision: string; frame: string; unit: 'm' };

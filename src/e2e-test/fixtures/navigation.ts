@@ -60,6 +60,7 @@ class Navigation {
   readonly snapshots: { state: string; revision: number; taskId: string; target?: { name: string } }[] = [];
   readonly robots: string[] = [];
   readonly used = new Set<string>();
+  private tunnelPort?: number;
   robot = "";
   sketchId?: string;
 
@@ -129,10 +130,14 @@ class Navigation {
     );
     await this.page.addInitScript(() => {
       const streams = new Set<EventSource>();
+      let instanceId: string | undefined;
       window.EventSource = class extends EventSource {
         constructor(url: string | URL, init?: EventSourceInit) {
           super(url, init);
           streams.add(this);
+          this.addEventListener("connected", (event) => {
+            instanceId = JSON.parse((event as MessageEvent).data).instanceId;
+          });
           this.addEventListener("navigation.status", (e) => {
             const message = JSON.parse((e as MessageEvent).data);
             const { state, revision, taskId, round, index, target } = message.payload ?? message;
@@ -148,9 +153,28 @@ class Navigation {
         for (const stream of streams) stream.dispatchEvent(new MessageEvent("navigation.status", { data }));
         return streams.size;
       };
+      (window as any).reconnectNavigation = (nextInstanceId?: string) => {
+        if (!instanceId) throw new Error("Backend SSE connection has not announced its instance");
+        const data = JSON.stringify({ instanceId: nextInstanceId ?? instanceId });
+        for (const stream of streams) {
+          stream.dispatchEvent(new Event("error"));
+          stream.dispatchEvent(new Event("open"));
+          stream.dispatchEvent(new MessageEvent("connected", { data }));
+        }
+      };
     });
     await this.page.goto("/", { waitUntil: "domcontentloaded" });
     await this.page.waitForSelector("header");
+  }
+
+  async setTunnelPort(port: number) {
+    const update = await fetch(`${this.root}/robots/${this.robots[1]}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ port }),
+    });
+    expect(update.ok).toBe(true);
+    this.tunnelPort = port;
   }
 
   async open(scenario: Scenario = "hold", tunnel = false) {
@@ -166,7 +190,7 @@ class Navigation {
     await this.rv(`button-${this.robot}`).click();
     const payload = await (await session).json();
     expect(payload.transport).toBe(tunnel ? "SSH_TUNNEL" : "DIRECT");
-    if (tunnel) expect(payload.robot.sshPort).toBe(10053);
+    if (tunnel) expect(payload.robot.sshPort).toBe(this.tunnelPort);
     else expect(payload.sessionId).toBeNull();
     await this.connected();
     expect(this.socket.route.url().replace(/\/$/, "")).toBe(payload.webSocketUrl);
@@ -209,12 +233,7 @@ export const test = base.extend<{ nav: Navigation }>({
         const robot = await addRobotViaAPI(apiURL, id, `192.0.2.3${n}`, `R${n}`);
         nav.robots.push(robot.id);
       }
-      const update = await fetch(`${nav.root}/robots/${nav.robots[1]}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ port: 10053 }),
-      });
-      expect(update.ok).toBe(true);
+      await nav.setTunnelPort(10053);
       await nav.install();
       await use(nav);
     } finally {

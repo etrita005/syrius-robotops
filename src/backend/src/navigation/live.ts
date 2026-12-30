@@ -10,12 +10,10 @@ export interface LiveOptions extends NavigationConnection {
   profile?: VrsProfile;
   monitor?: boolean;
   binding?: (marie: MarieHttp, vrs?: VrsGrpc, monitorUrl?: string) => Promise<Binding | null>;
-  pendingId?: string;
 }
 
 export function createLiveNavigationAdapter(
   options: NavigationConnection,
-  pendingId?: string,
   ports?: { marie: number; vrs: number },
 ): NavigationAdapter {
   if (ports && options.address !== '127.0.0.1') throw new Error('LOOPBACK_REQUIRED');
@@ -23,7 +21,6 @@ export function createLiveNavigationAdapter(
   const adapter = bindNavigation(
     {
       ...options,
-      pendingId,
       profile: protobufProfile({ port: ports?.vrs }),
       monitor: true,
       async binding(marie, vrs, monitorUrl) {
@@ -72,7 +69,7 @@ export function createLiveNavigationAdapter(
       }
     },
     async query(id) {
-      if (!monitor && id !== pendingId) return 'UNKNOWN';
+      if (!monitor) return 'UNKNOWN';
       return adapter.query(id);
     },
     close() {
@@ -96,7 +93,7 @@ function bindNavigation(
   let channels: NavigationChannels | undefined;
   let connecting: Promise<{ marie: MarieHttp; vrs?: VrsGrpc; monitorUrl?: string }> | undefined;
   let connectedClient: VrsGrpc | undefined;
-  let owned = options.pendingId;
+  let owned: string | undefined;
   let closed = false;
   const { profile, binding } = options;
 

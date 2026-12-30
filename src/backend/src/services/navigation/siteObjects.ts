@@ -13,8 +13,7 @@ import {
 import { join } from 'node:path';
 import { preview } from './geometry.js';
 import { digest, NavigationError, type Snapshot } from './points.js';
-import type { Scope } from './pending.js';
-import type { Point } from './types.js';
+import type { Point, Scope } from './types.js';
 
 const kinds = ['carrier', 'charger', 'gate', 'elevator', 'other'] as const;
 type Kind = (typeof kinds)[number];

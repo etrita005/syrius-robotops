@@ -6,11 +6,10 @@ import { createLiveNavigationAdapter } from '../../navigation/live.js';
 import { NavigationChannels } from '../../navigation/channels.js';
 import { MarieHttp } from '../../navigation/marie.js';
 import { NavigationController, type Body, type Approval } from './controller.js';
-import { PendingStore, type Scope } from './pending.js';
 import { NavigationError } from './points.js';
 import { Simulator } from './simulator.js';
 import type { VisualizationRobotSnapshot } from '../robotVisualizationService.js';
-import type { NavigationAdapter } from './types.js';
+import type { NavigationAdapter, Scope } from './types.js';
 
 type Robot = { address: string; port: number };
 type Options = {
@@ -30,7 +29,6 @@ const pageKey = (scope: Scope, page: string) => JSON.stringify([scope.solutionId
 export class NavigationService {
   private readonly pages = new LRUCache<string, Page>({ max: 128 });
   private readonly devices = new Map<string, Entry>();
-  private readonly store: PendingStore;
   private readonly closed = new Set<string>();
   private shuttingDown = false;
   readonly catalog: SiteObjects;
@@ -39,18 +37,6 @@ export class NavigationService {
     this.catalog = new SiteObjects(
       options.directory && (options.mock ? join(options.directory, 'navigation-mock') : options.directory),
     );
-    this.store = new PendingStore(
-      options.directory && join(options.directory, options.mock ? 'navigation-mock' : 'navigation-live'),
-    );
-    if (options.mock) {
-      for (const record of this.store.records.values()) {
-        const scope = { solutionId: record.solutionId, robotId: record.robotId };
-        const simulator = new Simulator(record.deviceKey);
-        // Reconstruct only the unresolved behavior for stop verification.
-        simulator.current = record.behaviorId;
-        this.install(record.deviceKey, scope, simulator);
-      }
-    }
   }
   get mock() {
     return this.options.mock;
@@ -64,7 +50,6 @@ export class NavigationService {
       device,
       mock ? device.binding : null,
       mock || !!device.begin,
-      this.store,
       () => {
         for (const alias of scopes.values()) this.options.broadcast(controller.status(alias));
         const owner = controller.owner;
@@ -113,7 +98,6 @@ export class NavigationService {
     }
     const connection = await this.connection(scope);
     if (!sketchId?.trim() || sketchId.includes(',')) throw new NavigationError(503, 'MAP_UNVERIFIED');
-    if (connection.ssh && !connection.ssh.verifyHost) throw new NavigationError(503, 'SSH_HOST_UNVERIFIED');
     const key = endpoint(connection.address, connection.port);
     const registration = visual && pageKey(scope, visual);
     const page = registration ? this.pages.get(registration) : undefined;
@@ -167,11 +151,7 @@ export class NavigationService {
     }
     const device = this.mock
       ? new Simulator(key)
-      : createLiveNavigationAdapter(
-          { address, ssh },
-          this.store.records.get(key)?.behaviorId,
-          this.options.loopbackPorts,
-        );
+      : createLiveNavigationAdapter({ address, ssh }, this.options.loopbackPorts);
     return this.install(key, scope, device);
   }
 
@@ -262,21 +242,6 @@ export class NavigationService {
     this.shuttingDown = true;
     await Promise.all([...this.devices.values()].map(({ controller }) => controller.shutdown()));
   }
-  async restoreAlerts() {
-    if (!this.mock) {
-      for (const record of this.store.records.values()) {
-        if (this.devices.has(record.deviceKey)) continue;
-        const { solutionId, robotId } = record;
-        try {
-          const robot = await this.connection({ solutionId, robotId });
-          if (endpoint(robot.address, robot.port) === record.deviceKey) await this.resolve({ solutionId, robotId });
-        } catch {
-          // Missing registrations cannot be used to contact the original device.
-        }
-      }
-    }
-    return this.alerts();
-  }
   alerts() {
     return [...this.devices.values()].flatMap(({ controller }) => {
       if (!controller.owner) return [];
@@ -296,7 +261,6 @@ export class NavigationService {
         throw new NavigationError(422, 'INVALID_SCENARIO');
       const simulator = new Simulator(controller.key, scenario, random === undefined ? Math.random : () => random);
       controller.dispose();
-      this.store.clear(controller.key);
       this.catalog.resetDevice(controller.key);
       controller = this.install(controller.key, scope, simulator);
       this.options.broadcast(controller.status(scope));

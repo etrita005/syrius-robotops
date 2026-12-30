@@ -57,13 +57,13 @@ flowchart LR
 
 - [Marie HTTP](../../src/backend/src/navigation/marie.ts) 将起终点过滤器放在 `pois` 中，策略和偏好放在顶层。起点采用 `S_CONTAINS(space, POINT(x y))`，终点用 CQL2 单引号文本等值匹配，拒绝无法安全表达的名称。响应必须为 successful 的 FeatureCollection，核对 overview、start 和 end 以及终点名称及未舍入坐标，一般按原始 JSON 下发。对接目标按第 9 节同步裁剪总览与节点。
 - [VRS 编解码](../../src/backend/src/navigation/protobuf.ts) 内嵌导航所需的最小消息描述，不加载外部文件。端口 10066。Pivot 发布 Unix 秒级 `wall_time`，解码后的 `timestamp` 必须是有限正数，`crs_id` 可以为空，不能代替活动地图标识。每次取位姿独立订阅，当前位姿最多每 5 秒一次，订阅超时 7 秒。
-- **位姿新鲜度**　gRPC 收到当前位姿帧时立即用后端 `performance.now()` 标记 `ReceivedPose.receivedAt`，模拟器遵循同一约定。控制器用本机单调时钟计算接收后耗时。等待第一帧的时间不计入 2 秒有效期。首次取位姿、单段对接、发令前复查和写入未决记录后都按同一接收时刻判断，允许 0 至 2000 ms（含）。若写入后已过期，清除记录并以 `PRECONDITION_EXPIRED` 停止，不发令。设备 `timestamp` 不与后端时钟比较。接收耗时只衡量帧抵达后在 Studio 内停留的时间，定位状态与 DDS、VRS 坐标核对仍独立执行。
+- **位姿新鲜度**　gRPC 收到当前位姿帧时立即用后端 `performance.now()` 标记 `ReceivedPose.receivedAt`，模拟器遵循同一约定。控制器用本机单调时钟计算接收后耗时。等待第一帧的时间不计入 2 秒有效期。首次取位姿、单段对接及发令前复查都按同一接收时刻判断，允许 0 至 2000 ms（含）。设备 `timestamp` 不与后端时钟比较。接收耗时只衡量帧抵达后在 Studio 内停留的时间，定位状态与 DDS、VRS 坐标核对仍独立执行。
 - [gRPC 通道](../../src/backend/src/navigation/vrs.ts) 区分反馈、终态和取消结果。只有匹配行为 ID、名称与结果类型的终态才允许解析结果码。类型完整的空成功载荷及仅含 Succeeded 的结果按 proto3 默认值 0 解码。缺失反馈距离显示未知。当前设备 GetBehavior 始终返回空，不能确认空闲或停车。发送复用刚核实的通道，禁止断线后自动重发。
 - [隔离协议测试](../../src/backend/src/navigation/live.test.ts) 仅通过回环地址使用独立的 HTTP、gRPC 与 SSH 假服务，覆盖直接访问与本地转发。没有同步点位索引时，规划后再次读取完整点表与绑定，比较冻结计划中的全部点。模拟控制器还在替换前、后台定时检查和反馈时核对点位。
 
 ## 4. 后端契约
 
-前缀 `/api/solutions/:solutionId/robots/:robotId/navigation`，与现有 `/visualization/session` 并列。后端按已登记信息解析实际目标，禁止客户端指定任意地址、端口、行为 ID、过滤表达式或路线。直连和 SSH 分别提供 HTTP/gRPC 通道；SSH 单独管理回环转发及生命周期，不能把 10081 当作导航端口。各端口和协议兼容性须通过机型验证。实现、构建、测试及部署均不得依赖临时样例目录或其代码。
+前缀 `/api/solutions/:solutionId/robots/:robotId/navigation`，与现有 `/visualization/session` 并列。后端按已登记信息解析实际目标，禁止客户端指定任意地址、端口、行为 ID、过滤表达式或路线。SSH 入口为 22 时直连，其余有效端口（含 10081）由 [NavigationChannels](../../src/backend/src/navigation/channels.ts) 自动建立独立回环转发。SSH 入口与机器人侧服务端口分别校验。机器人侧 10081 用于定位监视，禁止用作 Marie HTTP 或 VRS gRPC 目标。各端口和协议兼容性须通过机型验证。实现、构建、测试及部署均不得依赖临时样例目录或其代码。
 
 |端点|输入及输出|
 |---|---|
@@ -71,7 +71,7 @@ flowchart LR
 |POST `/tasks`|`{pageInstanceId,requestId,expectedTaskId,pointsVersion,bindingsVersion,mode,pointIds,rounds?,retryCount?}`，真机另需 visualizationPageInstanceId，空闲 expectedTaskId=null；单点 single，循环 loop，随机 random。合法受理 202，返回状态与 acceptedTaskId。替换须同方案与机器人，expectedTaskId 匹配当前任务。|
 |PUT `/points/:pointId/object`，GET / POST `/carrier`|关联、解除、载具写入和操作状态见[对象接口](navigation_vrs_and_carriers.md)。|
 |POST `/stop`|同一登记项以 taskId、pageInstanceId 和 requestId 停止，幂等。无需原页面、点位快照或可视化连接。其他登记项 403，旧任务 409。|
-|POST `/revoke`、`/verify`|前者使用 `pageInstanceId` 取消仍在提交中的单次请求，仅由主动 Stop 或 Off 触发。后者按原方案、机器人与 `taskId` 在原控制器核实，禁止通过新登记地址重定向。全局 `GET /api/navigation/alerts` 返回未确认列表。|
+|POST `/revoke`、`/verify`|前者使用 `pageInstanceId` 取消仍在提交中的单次请求，仅由主动 Stop 或 Off 触发。后者按原方案、机器人与 `taskId` 在原控制器核实，禁止通过新登记地址重定向。全局 `GET /api/navigation/alerts` 返回当前进程的未确认列表。|
 |GET `/status` + SSE `navigation.status`|完整快照含方案、机器人、revision、任务/候选 ID、模式、状态、目标、序号、总点数、轮次、总轮数、剩余米数、原因与错误码。`usedObjectIds` 列出当前设备正在使用的对象 ID，包含待替换计划和未决写入，前端据此禁用编辑按钮。按设备过滤旧 revision，断流禁建并保留 Stop，重连先读完整状态。|
 
 每次提交分配独立的 `pageInstanceId` 用于幂等及在途取消，`visualizationPageInstanceId` 对应当前可视化连接。服务端无导航 heartbeat、令牌或过期逻辑。页面创建、SSE 恢复和从浏览器缓存返回时获取完整状态。组件卸载、pagehide、SSE 异常和可视化掉线均不得发送 stop 或 revoke。关闭的页面不能迟到创单。已受理任务继续运行，包括重试和阶段切换。
@@ -80,7 +80,7 @@ flowchart LR
 
 ## 5. 串行执行和安全停止
 
-每个物理设备一个串行状态机，跨方案别名共用。网络操作异步返回，命令队列不能被规划或反馈流阻塞；用任务代次、段 ID 和 behaviorId 拒绝旧回调。每次发送前核对地图、联锁、定位、外部行为与停止标志，持久化未决记录后再发。若存在外部行为，禁止抢占或取消。
+每个物理设备一个串行状态机，跨方案别名共用。网络操作异步返回，命令队列不能被规划或反馈流阻塞；用任务代次、段 ID 和 behaviorId 拒绝旧回调。每次发送前核对地图、联锁、定位、外部行为与停止标志，并在内存登记 behaviorId。若存在外部行为，禁止抢占或取消。
 
 |当前状态 / 事件|处理与后继|
 |---|---|
@@ -95,17 +95,18 @@ flowchart LR
 |Stopping / 拒绝、断流、未知或建议 5 s 超时|Unconfirmed，销毁 B，锁定设备并告警。发送结果不明时一次空查询不解锁；重试只核实/停止原行为，迟到确认不恢复 B。|
 |任何活动状态 / Stop、主动 Off、设备失联或地图失效|撤销重试计时器及未发的到点动作，已发参数写入按第 8 节收尾。清空候选，抢先阻止后续发送，执行停止流程。按提交 ID 撤销也要覆盖创建响应未到的窗口，拒绝迟到创建。|
 
-关闭页面或普通切换方案仅释放页面登记和可视化资源。删除方案、删除或改绑机器人时停止原设备任务。运行中后端每 2 秒检查运动许可及同步点位索引。全局告警按设备保留，切页或重启后凭未决记录重新核实，不恢复计划。Pino 记录任务、段、状态转移与脱敏原因。进程或网络故障不能保证停车，现场必须有独立急停手段。
+关闭页面或普通切换方案仅释放页面登记和可视化资源。删除方案、删除或改绑机器人时停止原设备任务。运行中后端每 2 秒检查运动许可及同步点位索引。同一后端进程内，切页后仍可从全局告警核实原动作。Pino 记录任务、段、状态转移与脱敏原因。进程或网络故障不能保证停车，现场必须有独立急停手段。
 
-退出进程时同时关闭监视隧道并请求导航停止。独立控制通道等待匹配终态或 5 秒停止超时，未确认记录保留在磁盘。重启模拟后端只重建待核实的行为，核实不恢复原计划。全局告警按方案、机器人、任务 ID 区分。其他方案的别名收到 `observer:true`，不重复生成告警。原地址已解绑时用 `alertOnly:true` 通知原任务的核实结果，不覆盖新设备的面板状态。
+正常退出进程时同时关闭监视隧道并请求导航停止。独立控制通道等待匹配终态或 5 秒停止超时。模拟和真机导航任务随进程结束。后端忽略旧版本留下的导航未决文件，启动时从空闲开始，不向真机发送取消请求。SSE `connected` 事件携带进程实例 ID，浏览器识别到新实例后清空旧导航状态和告警，再同步新进程。全局告警按方案、机器人、任务 ID 区分。其他方案的别名收到 `observer:true`，不重复生成告警。原地址已解绑时用 `alertOnly:true` 通知原任务的核实结果，不覆盖新设备的面板状态。
 
 ## 6. 真机现场验证
 
-- 按当前机器人登记地址和 SSH 端口复用控制器。以 ThingId 或登记端点散列选择本机回环端口锁，跨本机实例保持到终态。冲突时报 DEVICE_BUSY。真机控制及核实使用独立 HTTP/gRPC 通道，非 22 端口须配置可信 SSH 主机指纹。
+- 按当前机器人登记地址和 SSH 端口复用控制器。以 ThingId 或登记端点散列选择本机回环端口锁，跨本机实例保持到终态。冲突时报 DEVICE_BUSY。真机控制及核实使用独立 HTTP/gRPC 通道。
+- 取点和控制通道共用可视化的 `ROBOTOPS_VISUALIZATION_SSH_HOST_KEYS` 校验器。变量未设置或仅含空白时，导航首次尝试 SSH 连接会记录一次告警，随后按受信网络模式连接。配置 JSON 映射后，每次 SSH 握手都按登记的 `host:port` 核对 OpenSSH SHA256 指纹。空映射、缺少对应项或指纹不符均拒绝握手，不尝试直连。配置格式错误时后端启动失败。
 - [LiveMonitor](../../src/backend/src/navigation/liveView.ts) 直连时使用登记 URL，SSH 时经导航专用的 10081 转发独立订阅 slam_pose，并核对设备实际 sketch_id 与本页快照。Marie 分页前后和每段执行前核实唯一 vector，mapRevision 包含 sketch 集合、图标识、可用的版本及数量字段。点表单独计算版本。该设备没有统一的底图版本号，现场须验证配准。
 - DDS 坐标与 VRS 当前位姿相差超过 0.25 m 时拒绝规划。要求定位状态为真，DDS 或 VRS 定位状态中断超过 3 秒、定位丢失、急停按下、手动接管、地图变化时停止。急停和手动接管订阅报告变化事件，初始条件由现场核实。Studio 设定 5 秒停止核实期限。
 - 经设备源码核对，VRS 默认 INSERT_FRONT 会取消当前行为。Studio 明确提交 BehaviorRequestExecutionMode=BEHAVIOR_REQUEST_EXECUTION_MODE_ENQUEUE，保留原设备状态机的准入检查。GetBehavior 在当前固件没有填充返回值。非空外部反馈会阻止下发，空消息不构成互斥或停车证据。禁止与其他调度源并行使用。取消按行为 ID，只能取消设备当前行为，排队中的请求可能晚启动。停止未知时保留锁和告警，迟到反馈触发原 ID 的再次停止，迟到终态不得恢复候选。
-- 重启时通过原登记端点恢复未决告警和行为 ID，不恢复计划。只在匹配终态后自动清除未决锁。设备断流且不能查询终态时需现场处置，按 NAV-HW-01 独立验收。
+- 同一进程内收到匹配终态后自动清除未决锁。设备断流且不能查询终态时需现场处置。后端重启后，真机开始新导航前应在现场核实设备空闲且无排队任务，再重新打开可视化以登记会话。按 NAV-HW-01 独立验收。
 
 ## 7. 失败诊断与逐点重试
 
@@ -128,7 +129,7 @@ flowchart LR
 ## 8. 到点动作与停止竞态
 
 1. 创建和替换时服务端按 `pointsVersion + bindingsVersion` 一次读取并校验所有选中点。关联版本包含引用对象的修订。编辑自定义对象后刷新相关点表，其他页面持旧版本提交时返回 BINDINGS_CHANGED。计划保存不可变的 `none / set(objectId, revision, payload) / clear`。载具版本缺失、参数不合格或固件不兼容返回 409/422，指出点名，原任务不受影响。充电桩按第 9 节对接，其他设施只展示关联。
-2. 收到匹配成功终态并清除该行为的未决记录后，再检查所有权、停止标志和地图。按访问 ID 消费一次成功事件。动作序列按第 9 节执行，参数阶段进入 ApplyingCarrier，持原设备锁和通道，调用与手动操作相同的[载具服务](navigation_vrs_and_carriers.md)。状态显示目标、设置或清空、对象名。末点也必须等待。
+2. 收到匹配成功终态并清除内存中的 behaviorId 后，再检查所有权、停止标志和地图。按访问 ID 消费一次成功事件。动作序列按第 9 节执行，参数阶段进入 ApplyingCarrier，持原设备锁和通道，调用与手动操作相同的[载具服务](navigation_vrs_and_carriers.md)。状态显示目标、设置或清空、对象名。末点也必须等待。
 3. 只有明确受理且本计划仍可继续时才移动游标或完成。下一次访问即使同点也独立处理。等待期间禁替换和手动写入。Stop 立即阻断后续运动，未发的参数作废，已发的 RPC 等待有界响应。迟到受理仅更新该次写入记录，不能再推进。若已停止，保持 Stopped 并另示参数结果，不能显示“已回滚”。
 4. 参数发送前持久化 `deviceKey + operationId + taskId + round + cursor + 目标模型版本` 和未决状态。服务崩溃、响应缺失或超时保留“写入未确认”，锁定该设备的新运动，重启不重放。操作员核实原设备和旧请求已结束后可明确重新设置或清空以消除不确定性。不得拿空查询、旧轮廓或新的设备登记地址解除锁。
 

@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { NavigationChannels } from './navigation/channels.js';
 import { createNavigationRoutes } from './routes/navigationRoutes.js';
 import { NavigationController, type Body, type Clock } from './services/navigation/controller.js';
-import { NavigationError, readPoints } from './services/navigation/points.js';
-import { PendingStore } from './services/navigation/pending.js';
+import { digest, NavigationError, readPoints } from './services/navigation/points.js';
 import { NavigationService } from './services/navigation/service.js';
 import { SiteObjects, builtins, carrierAction, chargerInfo } from './services/navigation/siteObjects.js';
 import { parseGeometry } from './services/navigation/geometry.js';
@@ -46,7 +46,7 @@ class ManualClock implements Clock {
   }
 }
 
-async function fixture(scenario = 'hold', store = new PendingStore(), catalog = new SiteObjects()) {
+async function fixture(scenario = 'hold', catalog = new SiteObjects()) {
   const device = new Simulator('device', scenario);
   const time = new ManualClock();
   device.pose = async () => ({ ...device.position, timestamp: time.now(), receivedAt: time.monotonic() });
@@ -56,7 +56,6 @@ async function fixture(scenario = 'hold', store = new PendingStore(), catalog = 
     device,
     device.binding,
     true,
-    store,
     () => events.push(controller.status(scope)),
     () => 0.25,
     time,
@@ -169,22 +168,6 @@ test('NAV-INT-04 a valid robot clock offset cannot expire a new pose or extend i
       f.controller.dispose();
     }
   }
-});
-
-test('NAV-INT-04 a slow pending write expires the local pose before dispatch and clears the record', async () => {
-  const store = new PendingStore();
-  const f = await fixture('hold', store);
-  const save = store.save.bind(store);
-  store.save = (record) => {
-    save(record);
-    f.time.advance(2001);
-  };
-  f.create();
-  await turn();
-  assert.equal(store.records.size, 0);
-  assert.deepEqual(f.targets(), []);
-  assert.equal(f.status().reason, 'PRECONDITION_EXPIRED');
-  f.controller.dispose();
 });
 
 test('NAV-INT-04 each segment uses latest pose; stale localization, empty route and explicit failure stop the plan', async () => {
@@ -419,7 +402,7 @@ test('NAV-INT-07 a reopened page can replace and stop by current task ID only', 
   assert.deepEqual(f.targets(), ['A', 'B']);
 });
 
-test('NAV-INT-09 all modes continue without a browser and restart only verifies the persisted behavior', async (t) => {
+test('NAV-INT-09 all modes continue without a browser', async () => {
   for (const mode of ['single', 'loop', 'random']) {
     const f = await fixture();
     const a = f.create(mode === 'single' ? {} : { ...loop, mode });
@@ -436,20 +419,6 @@ test('NAV-INT-09 all modes continue without a browser and restart only verifies 
     await turn();
     f.controller.dispose();
   }
-  const dir = mkdtempSync(join(tmpdir(), 'nav-int-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const g = await fixture('hold', new PendingStore(dir));
-  g.create(loop);
-  await turn();
-  const id = g.device.current!;
-  g.controller.dispose();
-  const h = await fixture('hold', new PendingStore(dir));
-  assert.equal(h.status().state, 'Unconfirmed');
-  assert.ok(h.device.calls.some((c) => c.type === 'query' && c.behaviorId === id));
-  h.device.result(0, id);
-  assert.equal(h.status().state, 'Stopped');
-  assert.equal(new PendingStore(dir).records.size, 0);
-  assert.deepEqual(h.targets(), []);
 });
 
 test('NAV-INT-10 reorder preserves plan; stale version rejected; moving or deleting selected point stops', async () => {
@@ -860,8 +829,8 @@ test('NAV-INT-08 verification stays with the original device after reassignment,
   await service.shutdown();
 });
 
-test('NAV-INT-09 restart exposes a pending task and verifies it without recreating the plan', async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), 'nav-recovery-'));
+test('NAV-INT-09 restart drops tasks and alerts and leaves legacy records unused', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'nav-restart-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const options = {
     mock: true,
@@ -874,6 +843,7 @@ test('NAV-INT-09 restart exposes a pending task and verifies it without recreati
     },
   };
   const first = new NavigationService(options);
+  first.simulate(await first.resolve(scope), scope, 'reset', { scenario: 'lost-stop' });
   const controller = await first.resolve(scope);
   const { pointsVersion } = await controller.points();
   first.create(controller, scope, {
@@ -885,28 +855,49 @@ test('NAV-INT-09 restart exposes a pending task and verifies it without recreati
     expectedTaskId: null,
   });
   await turn();
-  const id = (controller.device as Simulator).current;
-  controller.dispose();
-  const restarted = new NavigationService(options);
-  const recovered = await restarted.resolve(scope);
-  const [alert] = restarted.alerts();
-  assert.equal(alert.taskId, controller.status(scope).taskId);
+  const device = controller.device as Simulator;
+  const behaviorId = device.current!;
+  device.emit({ type: 'disconnect', behaviorId });
+  const [alert] = first.alerts();
   assert.equal(alert.state, 'Unconfirmed');
-  restarted.verify(scope, alert.taskId);
-  await turn();
-  assert.equal(recovered.status(scope).state, 'Stopped');
-  assert.deepEqual(restarted.alerts(), []);
-  const calls = (recovered.device as Simulator).calls;
-  assert.ok(calls.some((c) => c.type === 'query' && c.behaviorId === id));
-  assert.ok(calls.some((c) => c.type === 'cancel' && c.behaviorId === id));
-  assert.ok(!calls.some((c) => c.type === 'send' || c.type === 'plan'));
-  await restarted.shutdown();
+  controller.dispose();
+
+  const open = t.mock.method(NavigationChannels.prototype, 'open', async () => {
+    throw new Error('Unexpected navigation connection');
+  });
+  for (const mock of [true, false]) {
+    const legacyDirectory = join(directory, mock ? 'navigation-mock' : 'navigation-live');
+    mkdirSync(legacyDirectory, { recursive: true });
+    const deviceKey = controller.key;
+    const legacyFile = join(legacyDirectory, `${digest(deviceKey)}.json`);
+    const legacy = JSON.stringify({ ...scope, behaviorId, deviceKey, taskId: alert.taskId, target: alert.target });
+    writeFileSync(legacyFile, legacy);
+
+    const restarted = new NavigationService({ ...options, mock });
+    const app = createNavigationRoutes(restarted);
+    assert.deepEqual(await (await app.request('/api/navigation/alerts')).json(), []);
+    const status = await (await app.request(`${base}/status`)).json();
+    assert.equal(status.state, 'Idle');
+    assert.equal(status.taskId, null);
+    assert.equal(status.pendingTaskId, null);
+    assert.equal(status.target, null);
+    assert.equal(status.reason, null);
+    const verify = await app.request(`${base}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ taskId: alert.taskId }),
+    });
+    assert.equal(verify.status, 409);
+    const fresh = (await restarted.resolve(scope)).device;
+    if (fresh instanceof Simulator) assert.deepEqual(fresh.calls, []);
+    assert.equal(open.mock.callCount(), 0);
+    assert.equal(readFileSync(legacyFile, 'utf8'), legacy);
+    await restarted.shutdown();
+  }
 });
 
 test('NAV-INT-09 shutdown waits for confirmation or timeout and never starts a replacement', async () => {
   for (const timeout of [true, false]) {
-    const store = new PendingStore();
-    const f = await fixture('delayed-stop', store);
+    const f = await fixture('delayed-stop');
     const task = f.create();
     await turn();
     f.replace(task);
@@ -921,7 +912,6 @@ test('NAV-INT-09 shutdown waits for confirmation or timeout and never starts a r
     await shutdown;
     assert.deepEqual(f.targets(), ['A']);
     assert.equal(f.status().state, timeout ? 'Unconfirmed' : 'Stopped');
-    assert.equal(store.records.size, Number(timeout));
   }
 });
 
@@ -1307,7 +1297,7 @@ test('NAV-INT-36 API guards revisions and running references while retaining lin
 
 async function linked(dir?: string) {
   const catalog = new SiteObjects(dir);
-  const f = await fixture('hold', new PendingStore(), catalog);
+  const f = await fixture('hold', catalog);
   const snap = f.controller.currentSnapshot!;
   const link = (name: string, objectId: string | null) =>
     catalog.bind(scope, snap, 'M2:' + name, {
@@ -1575,7 +1565,7 @@ test('NAV-INT-33 include unselected chargers, verify departure and cap retries e
     assert.ok(!f.device.calls.some((c) => c.type === 'plan'));
   }
   const library = new SiteObjects();
-  const f = await fixture('hold', new PendingStore(), library);
+  const f = await fixture('hold', library);
   f.device.rows[1] = { name: 'B', x: 1.35, y: -2.5 };
   await f.controller.points();
   const snap = f.controller.currentSnapshot!;

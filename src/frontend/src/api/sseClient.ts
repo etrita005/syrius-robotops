@@ -31,20 +31,24 @@ const TASKFLOW_EVENT_TYPES = [
 
 class SharedSseConnection {
   private eventSource: EventSource | null = null;
+  private instanceId?: string;
   private refCount = 0;
   private memStoreListeners = new Map<string, Set<(data: MemStoreSseEventData) => void>>();
   private eventListeners = new Set<SseEventListener>();
   private openListeners = new Set<() => void>();
   private errorListeners = new Set<() => void>();
+  private restartListeners = new Set<() => void>();
 
-  subscribeNavigation(listener: SseEventListener, open: () => void, error: () => void) {
+  subscribeNavigation(listener: SseEventListener, open: () => void, error: () => void, restart: () => void) {
     this.openListeners.add(open);
     this.errorListeners.add(error);
+    this.restartListeners.add(restart);
     const release = this.subscribeEvents(listener);
     if (this.eventSource?.readyState === EventSource.OPEN) open();
     return () => {
       this.openListeners.delete(open);
       this.errorListeners.delete(error);
+      this.restartListeners.delete(restart);
       release();
     };
   }
@@ -92,6 +96,7 @@ class SharedSseConnection {
     this.eventSource = eventSource;
     eventSource.addEventListener("open", this.handleOpen);
     eventSource.addEventListener("error", this.handleError);
+    eventSource.addEventListener("connected", this.handleConnected);
     eventSource.addEventListener("navigation.status", this.handleTaskFlowEvent);
 
     for (const eventType of MEMSTORE_EVENT_TYPES) {
@@ -110,6 +115,7 @@ class SharedSseConnection {
     this.eventSource = null;
     eventSource.removeEventListener("open", this.handleOpen);
     eventSource.removeEventListener("error", this.handleError);
+    eventSource.removeEventListener("connected", this.handleConnected);
     eventSource.removeEventListener("navigation.status", this.handleTaskFlowEvent);
     for (const eventType of MEMSTORE_EVENT_TYPES) {
       eventSource.removeEventListener(eventType, this.handleMemStoreEvent);
@@ -126,6 +132,14 @@ class SharedSseConnection {
 
   private handleError = (): void => {
     for (const listener of this.errorListeners) listener();
+  };
+
+  private handleConnected = (event: MessageEvent): void => {
+    const instanceId = this.parsePayload(event.data)?.instanceId;
+    if (typeof instanceId !== "string" || instanceId === this.instanceId) return;
+    const restarted = this.instanceId !== undefined;
+    this.instanceId = instanceId;
+    if (restarted) for (const listener of this.restartListeners) listener();
   };
 
   private handleMemStoreEvent = (event: MessageEvent): void => {

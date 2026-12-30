@@ -64,6 +64,7 @@ export function NavigationAlerts() {
   const [inlineKey, setInlineKey] = useState<string | null>(null);
   const revisions = useRef(new Map<string, number>());
   const unresolved = useRef(new Map<string, NavigationStatus>());
+  const backendGeneration = useRef(0);
   function receive(status: NavigationStatus, risk = false) {
     if (status.observer) return;
     const key = keyOf(status);
@@ -88,32 +89,42 @@ export function NavigationAlerts() {
     const inline = (event: Event) => setInlineKey((event as CustomEvent<string | null>).detail);
     riskEvents.addEventListener("risk", risk);
     riskEvents.addEventListener("inline", inline);
+    const synchronize = () => {
+      const generation = backendGeneration.current;
+      const current = () => open && generation === backendGeneration.current;
+      // A network outage can hide a terminal event from this process.
+      for (const { solutionId, robotId } of unresolved.current.values()) {
+        void navigationApi(solutionId, robotId)
+          .status()
+          .then((status) => {
+            if (current()) receive(status);
+          })
+          .catch(() => {
+            /* Still unverified. */
+          });
+      }
+      void get<NavigationStatus[]>("/navigation/alerts")
+        .then((items) => {
+          if (current()) items.forEach((item) => receive(item));
+        })
+        .catch(() => {
+          /* Existing alerts remain visible while offline. */
+        });
+    };
     const release = subscribeNavigation(
       (type, data) => {
         if (type === "navigation.status") receive(data as unknown as NavigationStatus);
       },
-      () => {
-        // A terminal event may have been missed during the outage. An empty alert
-        // list alone cannot prove that a specific robot stopped.
-        for (const { solutionId, robotId } of unresolved.current.values()) {
-          void navigationApi(solutionId, robotId)
-            .status()
-            .then((status) => {
-              if (open) receive(status);
-            })
-            .catch(() => {
-              /* Still unverified. */
-            });
-        }
-        void get<NavigationStatus[]>("/navigation/alerts")
-          .then((items) => {
-            if (open) items.forEach((item) => receive(item));
-          })
-          .catch(() => {
-            /* Existing alerts remain visible while offline. */
-          });
-      },
+      synchronize,
       () => {},
+      () => {
+        backendGeneration.current++;
+        revisions.current.clear();
+        unresolved.current.clear();
+        setInlineKey(null);
+        setAlerts([]);
+        synchronize();
+      },
     );
     return () => {
       open = false;
@@ -122,11 +133,18 @@ export function NavigationAlerts() {
       riskEvents.removeEventListener("inline", inline);
     };
   }, []);
+  const generation = backendGeneration.current;
   const visible = alerts.filter((status) => keyOf(status) !== inlineKey);
   return visible.length ? (
     <aside className="rv-navigation-alerts">
       {visible.map((status) => (
-        <Alert key={keyOf(status)} status={status} receive={receive} />
+        <Alert
+          key={keyOf(status)}
+          status={status}
+          receive={(result) => {
+            if (generation === backendGeneration.current) receive(result);
+          }}
+        />
       ))}
     </aside>
   ) : null;
