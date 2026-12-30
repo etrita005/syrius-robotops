@@ -52,6 +52,22 @@ test("TC-E2E-NAV-001: toggle the Inspector panel on direct and tunnel connection
   }
 });
 
+test("TC-E2E-NAV-037: navigate and stop through a session with SSH and WS ports both set to 10081", async ({ nav }) => {
+  await nav.setTunnelPort(10081);
+  const session = await nav.open("hold", true);
+  expect(session.tunnel).toMatchObject({ remoteHost: "127.0.0.1", remotePort: 10081 });
+  await nav.id("toggle").click();
+  await expect(nav.row("A")).toBeVisible();
+  await nav.noMotion();
+  await nav.run();
+  await nav.id("stage-stop").click();
+  await expect.poll(async () => (await nav.status()).state).toBe("Stopped");
+  const calls = await nav.calls();
+  expect(calls.filter((c) => c.type === "cancel").map((c) => c.behaviorId)).toEqual([
+    calls.find((c) => c.type === "send")!.behaviorId,
+  ]);
+});
+
 test("TC-E2E-NAV-002: keep the focused target independent of all checkbox operations", async ({ nav }) => {
   await nav.on();
   await nav.row("B").click();
@@ -217,6 +233,48 @@ test("TC-E2E-NAV-007: keep an unconfirmed stop visible after toggle off and page
   await expect(alert).toBeHidden();
   await expect.poll(async () => (await nav.status()).state).toBe("Stopped");
   expect(await nav.targets()).toEqual(["A"]);
+});
+
+test("TC-E2E-NAV-038: clear old navigation and stop alerts only after reconnecting to a restarted backend", async ({
+  nav,
+  page,
+}) => {
+  await nav.on("lost-stop");
+  await nav.run();
+  await nav.id("stage-stop").click();
+  await expect(nav.id("stage-retry")).toBeEnabled();
+  const old = await nav.status();
+  expect(old.state).toBe("Unconfirmed");
+  const calls = await nav.calls();
+  const requests = nav.requests.filter((entry) => entry.startsWith("POST "));
+
+  const reconnected = page.waitForResponse((response) => response.url().endsWith("/navigation/alerts"));
+  await page.evaluate(() => (window as any).reconnectNavigation());
+  await reconnected;
+  await expect(nav.id("stage-retry")).toBeEnabled();
+
+  await page.route("**/navigation/alerts", (route) => route.fulfill({ json: [] }));
+  await page.route("**/navigation/status", (route) =>
+    route.fulfill({
+      json: {
+        ...old,
+        state: "Idle",
+        revision: old.revision - 1,
+        taskId: null,
+        target: null,
+        reason: null,
+        errorCode: null,
+      },
+    }),
+  );
+  await page.evaluate((instanceId) => (window as any).reconnectNavigation(instanceId), randomUUID());
+  await expect(nav.id("status")).toContainText("No active task");
+  await expect(nav.id("alert")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Retry stop" })).toHaveCount(0);
+  expect(nav.requests.filter((entry) => entry.startsWith("POST "))).toEqual(requests);
+  expect((await nav.calls()).filter((call) => call.type === "send" || call.type === "cancel")).toEqual(
+    calls.filter((call) => call.type === "send" || call.type === "cancel"),
+  );
 });
 
 test("TC-E2E-NAV-008: retain a complete 1001-point snapshot when refresh fails", async ({ nav }) => {

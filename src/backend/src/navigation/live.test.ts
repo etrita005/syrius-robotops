@@ -4,17 +4,17 @@ import { deflateSync } from 'node:zlib';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import ssh2 from 'ssh2';
 import { Server, ServerCredentials, type ServerWritableStream, type handleUnaryCall } from '@grpc/grpc-js';
 import protobuf from 'protobufjs';
 import WebSocket, { WebSocketServer } from 'ws';
+import { getVisualizationSshHostVerifier } from '../config.js';
 import { NavigationService } from '../services/navigation/service.js';
 import { createNavigationRoutes } from '../routes/navigationRoutes.js';
 import { readPoints } from '../services/navigation/points.js';
 import type { Binding, DeviceEvent } from '../services/navigation/types.js';
 import { NavigationController } from '../services/navigation/controller.js';
-import { PendingStore } from '../services/navigation/pending.js';
 import { bindLoopback, createLiveNavigationAdapter } from './live.js';
 import { protobufProfile } from './protobuf.js';
 import { NavigationChannels } from './channels.js';
@@ -398,30 +398,27 @@ test(
   },
 );
 
-test('Live SSH: separate loopback forwards, host verification and explicit shutdown', { timeout: 15000 }, async (t) => {
-  const http = await httpFixture(t);
-  const grpc = await grpcFixture(t);
+async function sshFixture(t: TestContext, targets: Map<number, number>) {
   const key = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({
     format: 'pem',
     type: 'sec1',
   });
-  const ws = new WebSocketServer({ host: address, port: 0 });
-  await once(ws, 'listening');
-  t.after(() => {
-    for (const socket of ws.clients) socket.terminate();
-    ws.close();
-  });
+  const parsed = ssh2.utils.parseKey(key);
+  if (parsed instanceof Error) throw parsed;
+  const fingerprint = 'SHA256:' + createHash('sha256').update(parsed.getPublicSSH()).digest('base64').replace(/=$/, '');
   const forwarded = new Set<number>();
   const server = new ssh2.Server({ hostKeys: [key] }, (client) => {
     client.on('error', (error) => {
-      if ((error as NodeJS.ErrnoException).code !== 'EPIPE') throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (error.message !== 'KEY_EXCHANGE_FAILED' && code !== 'EPIPE' && code !== 'ECONNRESET') throw error;
     });
     client.on('authentication', (ctx) => (ctx.method === 'password' ? ctx.accept() : ctx.reject()));
     client.on('tcpip', (accept, reject, info) => {
-      if (info.destIP !== address || ![http.port, grpc.profile.port, 10081].includes(info.destPort)) return reject();
+      const destination = targets.get(info.destPort);
+      if (info.destIP !== address || !destination) return reject();
       forwarded.add(info.destPort);
       const channel = accept();
-      const socket = connect(info.destPort === 10081 ? (ws.address() as AddressInfo).port : info.destPort, address);
+      const socket = connect(destination, address);
       channel.on('close', () => socket.destroy()).on('error', () => socket.destroy());
       socket.on('error', () => channel.destroy());
       socket.pipe(channel).pipe(socket);
@@ -433,18 +430,66 @@ test('Live SSH: separate loopback forwards, host verification and explicit shutd
     server.close();
   });
   const port = (server.address() as AddressInfo).port;
-  const ssh = { port, username: 'local', password: 'fixture' };
-  await assert.rejects(new NavigationChannels().open({ address, ssh }, grpc.profile.port), /SSH_HOST_UNVERIFIED/);
-  const device = bindLoopback(
-    {
-      address,
-      binding,
-      profile: grpc.profile,
-      ssh: { ...ssh, verifyHost: (host, p, raw) => host === address && p === port && raw.length > 0 },
-    },
-    () => false,
-    http.port,
+  return { port, fingerprint, forwarded };
+}
+
+test('NAV-INT-37 configured SSH keys must match for both points and control', async (t) => {
+  const http = await httpFixture(t);
+  const grpc = await grpcFixture(t);
+  const { port, fingerprint, forwarded } = await sshFixture(
+    t,
+    new Map([
+      [10039, http.port],
+      [10066, grpc.profile.port],
+    ]),
   );
+  const endpoint = address + ':' + port;
+  const scope = { solutionId: 'S', robotId: 'R' };
+  function withKeys(keys: Record<string, string>) {
+    const service = new NavigationService({
+      mock: false,
+      robots: { get: async () => ({ address, port }) },
+      verifyHost: getVisualizationSshHostVerifier(JSON.stringify(keys)),
+      broadcast: () => {},
+    });
+    t.after(() => service.shutdown());
+    return service;
+  }
+  for (const keys of [{}, { [address + ':22']: fingerprint }, { [endpoint]: 'SHA256:' + 'A'.repeat(43) }]) {
+    const service = withKeys(keys);
+    await assert.rejects(service.points(scope, 'floor-1'), { code: 'POINTS_REFRESH_FAILED' });
+    const controller = await service.resolve(scope);
+    await assert.rejects(controller.device.active(), { code: 'BEHAVIOR_UNKNOWN' });
+    assert.equal(forwarded.size, 0);
+    assert.equal(http.calls.length, 0);
+  }
+  const service = withKeys({ [endpoint]: fingerprint });
+  assert.deepEqual((await service.points(scope, 'floor-1')).points, [target]);
+  const controller = await service.resolve(scope);
+  assert.equal(await controller.device.active(), null);
+  assert.deepEqual(forwarded, new Set([10039, 10066]));
+});
+
+test('Live SSH: separate loopback forwards, host verification and explicit shutdown', { timeout: 15000 }, async (t) => {
+  const http = await httpFixture(t);
+  const grpc = await grpcFixture(t);
+  const ws = new WebSocketServer({ host: address, port: 0 });
+  await once(ws, 'listening');
+  t.after(() => {
+    for (const socket of ws.clients) socket.terminate();
+    ws.close();
+  });
+  const { port, fingerprint, forwarded } = await sshFixture(
+    t,
+    new Map([
+      [http.port, http.port],
+      [grpc.profile.port, grpc.profile.port],
+      [10081, (ws.address() as AddressInfo).port],
+    ]),
+  );
+  const verifyHost = getVisualizationSshHostVerifier(JSON.stringify({ [address + ':' + port]: fingerprint }));
+  const ssh = { port, username: 'local', password: 'fixture', verifyHost };
+  const device = bindLoopback({ address, binding, profile: grpc.profile, ssh }, () => false, http.port);
   t.after(() => device.close());
   const [snapshot, current] = await Promise.all([readPoints(device, 'R'), device.pose()]);
   assert.deepEqual(snapshot.points, [target]);
@@ -456,12 +501,7 @@ test('Live SSH: separate loopback forwards, host verification and explicit shutd
   assert.deepEqual(forwarded, new Set([http.port, grpc.profile.port]));
   const monitor = new NavigationChannels();
   t.after(() => monitor.close());
-  const endpoints = await monitor.open(
-    { address, ssh: { ...ssh, verifyHost: () => true } },
-    grpc.profile.port,
-    http.port,
-    true,
-  );
+  const endpoints = await monitor.open({ address, ssh }, grpc.profile.port, http.port, true);
   const socket = new WebSocket(endpoints.monitorUrl!);
   await once(socket, 'open');
   assert.ok(forwarded.has(10081));
@@ -474,16 +514,15 @@ test('Live SSH: separate loopback forwards, host verification and explicit shutd
 });
 
 test(
-  'Live controller: real HTTP and gRPC I/O keep the pending record until matching terminal result',
+  'Live controller: real HTTP and gRPC I/O report completion on matching terminal result',
   { timeout: 10000 },
   async (t) => {
     const http = await httpFixture(t);
     const grpc = await grpcFixture(t);
     grpc.data.current = observation('previous', 0);
     const device = bindLoopback({ address, binding, profile: grpc.profile }, () => true, http.port);
-    const store = new PendingStore();
     const scope = { solutionId: 'S', robotId: 'R' };
-    const controller = new NavigationController('R', device, map, true, store, () => {}, Math.random, testClock);
+    const controller = new NavigationController('R', device, map, true, () => {}, Math.random, testClock);
     t.after(() => controller.dispose());
     const { pointsVersion } = await controller.points();
     const running = new Promise<void>((resolve) =>
@@ -508,11 +547,9 @@ test(
     assert.equal(controller.status(scope).state, 'Running');
     assert.equal(controller.status(scope).distanceRemaining, 0);
     const id = grpc.sent[0].behaviorId;
-    assert.equal(store.records.get('R')?.behaviorId, id);
     grpc.streams.get(id)!.write(observation(id, 0));
     await terminal;
     assert.equal(controller.status(scope).state, 'Completed');
-    assert.equal(store.records.size, 0);
     assert.equal(grpc.sent.length, 1);
   },
 );
@@ -532,7 +569,6 @@ test('NAV-INT-10 a point moved during planning must never be sent to VRS', { tim
     device,
     map,
     true,
-    new PendingStore(),
     () => {
       if (controller.status(scope).state === 'Stopped') complete();
     },
@@ -571,8 +607,7 @@ test(
     grpc.data.current = observation('previous', 0);
     const device = bindLoopback({ address, binding, profile: grpc.profile }, () => true, http.port);
     const scope = { solutionId: 'S', robotId: 'R' };
-    const store = new PendingStore();
-    const controller = new NavigationController('R', device, map, true, store, () => {}, Math.random, testClock);
+    const controller = new NavigationController('R', device, map, true, () => {}, Math.random, testClock);
     t.after(() => controller.dispose());
     const nextEvent = (type: DeviceEvent['type']) =>
       new Promise<void>((resolve) => {
@@ -633,19 +668,38 @@ test(
     await terminal;
     assert.equal(controller.status(scope).state, 'Failed');
     assert.equal(controller.status(scope).errorCode, '9003');
-    assert.equal(store.records.size, 0);
     assert.equal(grpc.sent.length, 2);
   },
 );
 
-async function liveFixture(t: TestContext) {
+async function liveFixture(t: TestContext, sshPort = 22) {
   const http = await httpFixture(t);
   const grpc = await grpcFixture(t);
   grpc.data.wall = () => (Date.now() - 20) / 1000;
   grpc.data.crsId = '';
   const ws = new WebSocketServer({ host: address, port: 0 });
   await once(ws, 'listening');
-  const webSocketUrl = 'ws://127.0.0.1:' + (ws.address() as AddressInfo).port;
+  const wsPort = (ws.address() as AddressInfo).port;
+  const webSocketUrl = 'ws://127.0.0.1:' + wsPort;
+  const tunnel =
+    sshPort === 22
+      ? undefined
+      : await sshFixture(
+          t,
+          new Map([
+            [10039, http.port],
+            [10066, grpc.profile.port],
+            [10081, wsPort],
+          ]),
+        );
+  if (tunnel) {
+    const connectSsh = ssh2.Client.prototype.connect;
+    t.mock.method(ssh2.Client.prototype, 'connect', function (this: ssh2.Client, config: ssh2.ConnectConfig) {
+      assert.equal(config.host, address);
+      assert.equal(config.port, sshPort);
+      return connectSsh.call(this, { ...config, port: tunnel.port });
+    });
+  }
   const sample = { sketch_id: 'floor-1', x: pose.x, y: pose.y, theta: 0 };
   const publish = () => {
     for (const socket of ws.clients) {
@@ -663,11 +717,11 @@ async function liveFixture(t: TestContext) {
     mock: false,
     robots: {
       async get() {
-        return { address, port: 22 };
+        return { address, port: sshPort };
       },
     },
     broadcast: () => {},
-    loopbackPorts: { marie: http.port, vrs: grpc.profile.port },
+    loopbackPorts: tunnel ? undefined : { marie: http.port, vrs: grpc.profile.port },
   };
   const visual = '00000000-0000-4000-8000-000000000001';
   const base = 'http://localhost/api/solutions/S/robots/R/navigation/';
@@ -690,7 +744,7 @@ async function liveFixture(t: TestContext) {
     service.openPage(
       scope,
       visual,
-      { id: 'R', address, alias: 'Demo', thingsId: 'local-' + http.port, sshPort: 22, webSocketPort: 10081 },
+      { id: 'R', address, alias: 'Demo', thingsId: 'local-' + http.port, sshPort, webSocketPort: 10081 },
       webSocketUrl,
     );
     const points = await (await refresh()).json();
@@ -706,7 +760,7 @@ async function liveFixture(t: TestContext) {
       expectedTaskId: null,
     };
     const wait = async (state: string) => {
-      for (let i = 0; i < 200; i++) {
+      for (let i = 0; i < (tunnel ? 600 : 200); i++) {
         const current = await status();
         if (current.state === state) return current;
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -715,8 +769,44 @@ async function liveFixture(t: TestContext) {
     };
     return { post, task, wait, status, refresh, service, app, base };
   }
-  return { http, grpc, sample, publish, workstation, ...(await workstation()) };
+  return { http, grpc, sample, publish, workstation, tunnel, ...(await workstation()) };
 }
+
+test(
+  'NAV-INT-38 SSH port 10081 without configured keys supports points, motion and stop after page close',
+  { timeout: 15000 },
+  async (t) => {
+    const f = await liveFixture(t, 10081);
+    assert.deepEqual(f.tunnel?.forwarded, new Set([10039]));
+    const timer = setInterval(f.publish, 500);
+    t.after(() => clearInterval(timer));
+    assert.equal((await f.post('tasks', f.task)).status, 202);
+    const { taskId } = await f.wait('Running');
+    assert.deepEqual(f.tunnel?.forwarded, new Set([10039, 10066, 10081]));
+    assert.equal(f.grpc.sent.length, 1);
+    const id = f.grpc.sent[0].behaviorId;
+    f.service.closePage({ solutionId: 'S', robotId: 'R' }, f.task.visualizationPageInstanceId);
+    assert.equal((await f.status()).state, 'Running');
+    assert.deepEqual(f.grpc.cancellations, []);
+    f.grpc.data.cancelId = id;
+    const response = await f.post('stop', { taskId, requestId: 'stop', pageInstanceId: 'reopened' });
+    assert.equal((await response.json()).state, 'Stopping');
+    for (let i = 0; i < 200 && !f.grpc.cancellations.length; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(f.grpc.cancellations, [id]);
+    f.grpc.streams.get(id)!.write(observation(id, 9004));
+    await f.wait('Stopped');
+  },
+);
+
+test('NAV-INT-38 reject invalid SSH ports and keep 10081 reserved for the monitor on the robot', async () => {
+  for (const port of [0, 65536, 1.5, NaN]) {
+    const ssh = { port, username: 'local', password: 'fixture' };
+    await assert.rejects(new NavigationChannels().open({ address, ssh }, 10066), /INVALID_NAVIGATION_PORT/);
+  }
+  await assert.rejects(new NavigationChannels().open({ address }, 10081), /INVALID_NAVIGATION_PORT/);
+  await assert.rejects(new NavigationChannels().open({ address }, null, 10081), /INVALID_NAVIGATION_PORT/);
+});
 
 test(
   'NAV-INT-15 live REST to DDS, Marie and VRS requires a registered page and excludes a second process',

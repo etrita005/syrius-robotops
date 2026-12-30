@@ -1,7 +1,15 @@
 import { createServer, isIP, type Server, type Socket } from 'node:net';
 import { Client } from 'ssh2';
+import { createLogger } from '../logger/index.js';
 
+const log = createLogger('NavigationChannels');
 const local = '127.0.0.1';
+const monitorPort = 10081;
+let warnedAboutHostKeys = false;
+
+function validPort(port: number) {
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
 
 export interface NavigationConnection {
   address: string;
@@ -46,16 +54,22 @@ export class NavigationChannels {
   ): Promise<Endpoints> {
     this.signal.throwIfAborted();
     if (!isIP(address) && !/^[a-z0-9][a-z0-9.-]*$/i.test(address)) throw new Error('INVALID_DEVICE_HOST');
-    for (const port of [mariePort, vrsPort, ssh?.port]) {
-      if (port != null && (!Number.isInteger(port) || port < 1 || port > 65535 || port === 10081)) {
-        throw new Error('INVALID_NAVIGATION_PORT');
-      }
+    if (
+      (ssh && !validPort(ssh.port)) ||
+      !validPort(mariePort) ||
+      mariePort === monitorPort ||
+      (vrsPort !== null && (!validPort(vrsPort) || vrsPort === monitorPort))
+    ) {
+      throw new Error('INVALID_NAVIGATION_PORT');
     }
     let host = isIP(address) === 6 ? `[${address}]` : address;
     let monitorUrl: string | undefined;
     if (ssh) {
-      const hostVerifier = ssh.verifyHost;
-      if (!hostVerifier) throw new Error('SSH_HOST_UNVERIFIED');
+      const verifyHost = ssh.verifyHost;
+      if (!verifyHost && !warnedAboutHostKeys) {
+        warnedAboutHostKeys = true;
+        log.warn('No SSH host fingerprints configured for navigation');
+      }
       const client = (this.ssh = new Client());
       try {
         await new Promise<void>((resolve, reject) => {
@@ -71,13 +85,13 @@ export class NavigationChannels {
             password: ssh.password,
             readyTimeout: 5000,
             keepaliveInterval: 5000,
-            hostVerifier: (key: Buffer) => hostVerifier(address, ssh.port, key),
+            hostVerifier: verifyHost ? (key: Buffer) => verifyHost(address, ssh.port, key) : undefined,
           });
         });
         host = local;
         mariePort = await this.forward(client, mariePort);
         if (vrsPort !== null) vrsPort = await this.forward(client, vrsPort);
-        if (withMonitor) monitorUrl = `ws://${local}:${await this.forward(client, 10081)}`;
+        if (withMonitor) monitorUrl = `ws://${local}:${await this.forward(client, monitorPort)}`;
       } catch (error) {
         this.close();
         throw error;
