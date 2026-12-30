@@ -57,7 +57,7 @@ vi.mock("../../src/components/robots/robot-visualization/state/connectionManager
 vi.mock("../../src/components/robots/robot-visualization/state/latestDataStore", () => ({
   latestDataStore: { clear: mocks.latestClear, subscribe: () => () => {}, getStatus: () => "waiting" },
 }));
-vi.mock("../../src/api/sseClient.js", () => ({ subscribeNavigation: () => () => {} }));
+vi.mock("../../src/api/sseClient.js", () => ({ subscribeNavigation: () => () => {}, getBackendGeneration: () => 0 }));
 vi.mock("../../src/components/robots/robot-visualization/state/statsStore", () => ({
   statsStore: { reset: mocks.statsReset },
 }));

@@ -19,6 +19,7 @@
 
 - Use Node.js built-in `node:test` + `node:assert` (consistent with existing project test suite in `src/backend/src/test.ts`).
 - Mock `ReadableStreamDefaultController` for unit testing without real HTTP connections.
+- Exercise the Hono route through `app.request` with a real stream reader. Use Vitest fake timers for client retries and Chromium for proxy failures and navigation alerts.
 
 ### 1.3 Mock Strategies
 
@@ -391,8 +392,8 @@
 | **Test Target** | Verify connection acknowledgment |
 | **Precondition** | Backend running |
 | **Input** | `GET /api/sse` |
-| **Expected Result** | First SSE event is `event: connected` with JSON payload containing `clientId` |
-| **Verification Point** | Parse SSE stream, assert first event name and payload shape |
+| **Expected Result** | `connected` precedes all initial snapshots and includes `clientId`, `instanceId` and `heartbeatMs: 5000` |
+| **Verification Point** | Reconnect to the same router and then a fresh router. Client IDs always change. The instance ID changes only with the router. Cancellation releases the client. |
 
 ### TC-SSE-019: GET /api/sse pushes MemStore current state on connect via handler
 
@@ -409,8 +410,8 @@
 | Item | Value |
 |------|-------|
 | **Test Target** | Verify heartbeat (FR-SSE-009) |
-| **Precondition** | Backend running with short ping interval (e.g., 100ms for testing) |
-| **Input** | `GET /api/sse`, wait 250ms |
+| **Precondition** | Create a route with a 10 ms heartbeat interval |
+| **Input** | `GET /api/sse`, check `heartbeatMs` and read two consecutive events after the handshake |
 | **Expected Result** | At least 2 `event: ping` events received |
 | **Verification Point** | Ping events contain `{ type: "ping" }` |
 
@@ -442,8 +443,26 @@
 | **Precondition** | E2E mock backend running; solution with 4 robots |
 | **Input** | Open solution, navigate to Robots tab, wait for robot cards to render |
 | **Expected Result** | Exactly 1 SSE connection to `/api/sse`; robot cards receive real-time data over it |
-| **Verification Point** | Browser resource entries matching `/api/sse` count == 1; all robot cards visible |
-| **E2E Mapping** | TC-ROB-011, TC-ROB-012 in `documents/test/solution_management_test_cases.md` (`src/e2e-test/tests/robot-management.spec.ts`) |
+| **Verification Point** | Register a request listener before loading Studio. Count exactly one request to the path `/api/sse` through page load, opening Robots and adding a robot. |
+| **E2E Mapping** | TC-ROB-011 and TC-ROB-012 in [solution management](solution_management_test_cases.md) map to TC-E2E-ROB-010 and TC-E2E-ROB-011 in [robot management](../../src/e2e-test/tests/robot-management.spec.ts). |
+
+### TC-SSE-048: Recover a stalled or closed stream
+
+| Item | Value |
+|------|-------|
+| **Test Target** | FR-SSE-009 and FR-SSE-013 in [shared client tests](../../src/frontend/tests/sseClient.test.ts) |
+| **Heartbeat** | Use fake time. Heartbeats at 5-second intervals keep a stream active. Silence for 15 seconds closes it. A missing handshake expires after 15 seconds. A legacy handshake allows three 30-second intervals. |
+| **Recovery** | Allow browser retries while connecting. Force repeated `CLOSED` errors. Expect a single retry at 1, 2, 4, 8, 10 and 10 seconds. A valid handshake resets the delay. Releasing the final subscription cancels a pending retry. |
+| **Identity** | Ignore blank IDs and late events from the old stream. Changing the client ID alone preserves alerts. Changing the instance ID invalidates old state once before synchronization. Robot, mapping and navigation subscribers share the replacement stream. |
+| **E2E Mapping** | [TC-E2E-NAV-038 and TC-E2E-NAV-039](robot_navigation_test.md) cover same-instance reconnect, restart and a silent proxy followed by HTTP 500. |
+
+### TC-SSE-049: Keep event subscriptions independent across reconnection
+
+Subscribe to navigation, mapping, task flow and individual robot updates. Interrupt the stream and send navigation feedback before the handshake. A malformed instance identifier must neither route that feedback nor signal a restart. Replace the closed stream and deliver one event of each kind on both the old and new sources. Each module must process only its own current event, once. The new instance must trigger a single restart.
+
+### TC-SSE-050: Isolate subscriber failures and cleanup
+
+Register a failing refresh callback, a failing robot callback and two robot subscriptions using the same function. Verify that the browser receives both error reports and healthy consumers continue receiving events. Release one subscription twice. Repeat the double release while a retry is pending. Navigation must still reconnect. Releasing the last subscriber must clear all timers. Both cases run in [sseClient.test.ts](../../src/frontend/tests/sseClient.test.ts). Browser checks include TC-E2E-ROB-010/011, TC-E2E-NAV-040/041 and the task completion update in TC-E2E-BBL-002.
 
 ---
 
@@ -632,17 +651,13 @@ const robotService = new RobotService(
 
 ## 11. Test Execution
 
-```bash
-cd src/backend
-npm install
-npm test
-```
-
-`npm test` runs the Node.js 18 test runner and cleans up test-owned resources. Run a subset with `--test-name-pattern`:
+From the `src` workspace, run the backend and frontend suites and the focused browser checks.
 
 ```bash
-cd src/backend
-npm exec -- tsx --test --test-name-pattern "SSE" src/test.ts
+npm --workspace backend run test
+npm --workspace frontend run test
+cd e2e-test
+npx playwright test tests/robot-management.spec.ts tests/robot-navigation.spec.ts -g 'TC-E2E-ROB-01[01]:|TC-E2E-NAV-03[89]:|TC-E2E-NAV-04[01]:'
 ```
 
-All new test cases are added to the existing `src/backend/src/test.ts` file, following the existing test organization patterns.
+For the backend SSE subset, run `npm exec -- tsx --test --test-name-pattern "SSE" src/test.ts` from `src/backend`.

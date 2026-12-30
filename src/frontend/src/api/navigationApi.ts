@@ -114,6 +114,7 @@ export interface NavigationStatus {
     | "Failed"
     | "Unconfirmed";
   taskId: string | null;
+  taskRequestId?: string | null;
   pendingTaskId: string | null;
   mode: NavigationMode | null;
   target: NavigationPoint | null;

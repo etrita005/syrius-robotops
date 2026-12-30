@@ -29,6 +29,7 @@ type State =
   | 'Completed'
   | 'Failed';
 type Plan = {
+  requestId: string;
   chargers: Point[];
   retryCount: number;
   links: Map<string, SiteObject>;
@@ -112,7 +113,18 @@ function freezePlan(body: Body, snapshot: Snapshot, random: () => number): Plan 
   }
   const retryCount = body.retryCount === undefined ? 3 : body.retryCount;
   requireInput(typeof retryCount === 'number' && Number.isInteger(retryCount) && retryCount >= 0 && retryCount <= 10);
-  return { retryCount, chargers: [], links: new Map(), id: randomUUID(), points, mode, rounds, round: 1, cursor: 0 };
+  return {
+    requestId: identifier(body.requestId),
+    retryCount,
+    chargers: [],
+    links: new Map(),
+    id: randomUUID(),
+    points,
+    mode,
+    rounds,
+    round: 1,
+    cursor: 0,
+  };
 }
 
 // Commands mutate synchronously. Every asynchronous completion is fenced by the
@@ -177,6 +189,10 @@ export class NavigationController {
     this.unsubscribe = device.subscribe((event) => this.event(event));
   }
 
+  get blocksMapping() {
+    return this.active || this.writing || !!this.candidate || this.state === 'Stopping' || this.state === 'Unconfirmed' || this.write?.state === 'unknown';
+  }
+
   private get active() {
     return ['Running', 'Starting', 'Retrying', 'ApplyingCarrier'].includes(this.state);
   }
@@ -200,6 +216,7 @@ export class NavigationController {
       state: this.state,
       observer: !!owner && (owner.solutionId !== scope.solutionId || owner.robotId !== scope.robotId),
       taskId: plan?.id ?? null,
+      taskRequestId: plan?.requestId ?? null,
       pendingTaskId: this.candidate?.id ?? null,
       mode: plan?.mode ?? null,
       target: this.target,

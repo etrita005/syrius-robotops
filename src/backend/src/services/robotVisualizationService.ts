@@ -62,6 +62,7 @@ export class RobotVisualizationService {
     private readonly tunnelManager: TunnelManager,
     private readonly onPageClose?: (scope: { solutionId: string; robotId: string }, page: string) => void,
     private readonly onPageOpen?: (scope: { solutionId: string; robotId: string }, page: string, robot: VisualizationRobotSnapshot, webSocketUrl: string) => void,
+    private readonly namespace = "",
   ) {
     this.closedPages = new LRUCache({ max: 1024, ttl: tunnelManager.leaseTimeoutMs });
   }
@@ -71,7 +72,7 @@ export class RobotVisualizationService {
     robotId: string,
     page: unknown
   ): Promise<VisualizationSessionResponse> {
-    const pageInstanceId = requirePageInstanceId(page);
+    const pageInstanceId = this.namespace + requirePageInstanceId(page);
     const info = await this.robotService.getRobotInfo(solutionId, robotId);
     if (this.closedPages.has(this.pageKey(solutionId, robotId, pageInstanceId))) {
       throw new VisualizationSessionNotFoundError();
@@ -140,7 +141,7 @@ export class RobotVisualizationService {
     sessionId: string,
     page: unknown,
   ): Promise<VisualizationHeartbeatResponse> {
-    const pageInstanceId = requirePageInstanceId(page);
+    const pageInstanceId = this.namespace + requirePageInstanceId(page);
     const original = this.tunnelManager.getSnapshot(sessionId);
     if (!original || original.solutionId !== solutionId || original.robotId !== robotId ||
       original.pageInstanceId !== pageInstanceId) {
@@ -173,7 +174,7 @@ export class RobotVisualizationService {
   }
 
   async closePage(solutionId: string, robotId: string, page: unknown): Promise<void> {
-    const pageInstanceId = requirePageInstanceId(page);
+    const pageInstanceId = this.namespace + requirePageInstanceId(page);
     // Remember a close that arrives before the corresponding create request.
     this.closedPages.set(this.pageKey(solutionId, robotId, pageInstanceId), true);
     this.onPageClose?.({ solutionId, robotId }, pageInstanceId);

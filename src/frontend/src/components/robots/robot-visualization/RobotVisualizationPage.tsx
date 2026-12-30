@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@carbon/react";
-import { ArrowLeft, Image, Layers, Plug, SettingsAdjust, SidePanelOpen } from "@carbon/icons-react";
+import { BackToRobotsButton } from "../BackToRobotsButton";
+import { Image, Layers, Plug, SettingsAdjust, SidePanelOpen } from "@carbon/icons-react";
 import { ImagePanel } from "./components/ImagePanel";
 import { LayerPanel } from "./components/LayerPanel";
 import { MainView } from "./components/MainView";
@@ -172,15 +173,7 @@ export default function RobotVisualizationPage({ solutionId, robotId, theme, onB
             onClick={() => setSheet("panels")}
           />
         ) : null}
-        <Button
-          kind="ghost"
-          size="sm"
-          renderIcon={ArrowLeft}
-          data-testid="robot-visualization-back"
-          onClick={onBack}
-        >
-          Back to Robots
-        </Button>
+        <BackToRobotsButton testId="robot-visualization-back" onBack={onBack} />
       </div>
     </header>
   );

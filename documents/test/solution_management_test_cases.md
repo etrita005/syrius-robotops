@@ -305,7 +305,7 @@
 | Test Target | Verify the frontend opens exactly one SSE connection regardless of robot count (frontend single shared connection, `documents/design/sse-manager.md` 6.4) |
 | Precondition | Solution with 4 robots created via API; E2E mock backend running |
 | Input | Open the solution in the workspace, navigate to Robots tab, wait for robot cards |
-| Expected Result | `performance.getEntriesByType("resource")` contains exactly **1** entry whose name matches `/api/sse` |
+| Expected Result | TC-E2E-ROB-010 records requests before loading Studio and sees exactly **1** request to `/api/sse` |
 | Verification Point | SSE connection count == 1; all 4 robot cards visible with data (SSE events delivered over the shared connection) |
 
 ## TC-ROB-012: SSE Connection Count Unchanged After Adding Robot (E2E)
@@ -317,7 +317,7 @@
 | Precondition | Solution open in workspace with 1 robot |
 | Input | Add a second robot via the Add Robot modal, wait for it to appear |
 | Expected Result | SSE connection count remains exactly 1 |
-| Verification Point | `performance.getEntriesByType("resource")` `/api/sse` entry count stays 1 before and after adding the robot |
+| Verification Point | TC-E2E-ROB-011 records requests from page startup. The `/api/sse` request count stays at 1 before and after adding the robot. |
 
 ## TC-ROB-019: Duplicate Aliases Keep Robot Identity Independent (E2E)
 

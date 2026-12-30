@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { get } from "../../../../api/client.js";
 import { navigationApi, type NavigationStatus } from "../../../../api/navigationApi.js";
-import { subscribeNavigation } from "../../../../api/sseClient.js";
+import { getBackendGeneration, subscribeNavigation } from "../../../../api/sseClient.js";
 import "../styles/navigation.scss";
 
 const riskEvents = new EventTarget();
-export function reportStopRisk(status: NavigationStatus) {
-  riskEvents.dispatchEvent(new CustomEvent("risk", { detail: status }));
+export function reportStopStatus(status: NavigationStatus, uncertain = false) {
+  riskEvents.dispatchEvent(new CustomEvent("stop", { detail: { status, uncertain } }));
 }
 
-const keyOf = (s: NavigationStatus) => JSON.stringify([s.solutionId, s.robotId, s.taskId]);
+const keyOf = (s: NavigationStatus) =>
+  JSON.stringify([s.solutionId, s.robotId, s.taskId, s.taskId ? null : s.taskRequestId]);
 
 export function useInlineStopAlert(status: NavigationStatus | null) {
   const key = status?.state === "Unconfirmed" ? keyOf(status) : null;
@@ -23,23 +24,33 @@ export function useInlineStopAlert(status: NavigationStatus | null) {
 }
 
 function Alert({ status, receive }: { status: NavigationStatus; receive: (s: NavigationStatus) => void }) {
+  const generation = getBackendGeneration();
+  const sameBackend = () => generation === getBackendGeneration();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function retry() {
+    if (!sameBackend()) return;
     setBusy(true);
     setError("");
     try {
       const api = navigationApi(status.solutionId, status.robotId);
       if (status.state === "Unconfirmed" && status.taskId) {
-        receive(await api.verify(status.taskId));
+        const result = await api.verify(status.taskId);
+        if (sameBackend()) receive(result);
         return;
       }
       const current = await api.status();
-      if (status.taskId && current.taskId !== status.taskId) {
+      if (!sameBackend()) return;
+      if (
+        status.taskId
+          ? current.taskId !== status.taskId
+          : !status.taskRequestId || current.taskRequestId !== status.taskRequestId
+      ) {
         setError("Task changed. Check the original robot on site.");
         return;
       }
-      receive(current.state === "Unconfirmed" ? await api.verify(current.taskId) : current);
+      const result = current.state === "Unconfirmed" && current.taskId ? await api.verify(current.taskId) : current;
+      if (sameBackend()) receive(result);
     } catch {
       setError("Unable to verify stop.");
     } finally {
@@ -64,48 +75,52 @@ export function NavigationAlerts() {
   const [inlineKey, setInlineKey] = useState<string | null>(null);
   const revisions = useRef(new Map<string, number>());
   const unresolved = useRef(new Map<string, NavigationStatus>());
-  const backendGeneration = useRef(0);
   function receive(status: NavigationStatus, risk = false) {
     if (status.observer) return;
     const key = keyOf(status);
     if (!Number.isSafeInteger(status.revision) || status.revision < (revisions.current.get(key) ?? -1)) return;
     revisions.current.set(key, status.revision);
-    // A revoke can fail before the page learns the new task ID.
+    // A lost revoke can precede the task ID. Only the original creation request can bind it.
     const provisional = keyOf({ ...status, taskId: null });
-    const pending = unresolved.current.get(provisional);
-    if (pending && status.taskId && status.revision >= pending.revision) {
-      unresolved.current.delete(provisional);
+    const pending = status.taskId && status.taskRequestId && unresolved.current.get(provisional);
+    const matched = !!pending && status.revision >= pending.revision;
+    if (matched) unresolved.current.delete(provisional);
+    const terminal = !!status.taskId && ["Completed", "Stopped", "Failed"].includes(status.state);
+    if (terminal) {
+      if (!unresolved.current.delete(key) && !matched) return;
+    } else if (risk || matched || status.state === "Unconfirmed") {
       unresolved.current.set(key, status);
-      risk = !["Completed", "Stopped", "Failed"].includes(status.state);
-    }
-    if (risk || status.state === "Unconfirmed") unresolved.current.set(key, status);
-    else if (!["Idle", "Completed", "Stopped", "Failed"].includes(status.state) || !unresolved.current.delete(key))
-      return;
+    } else return;
     setAlerts(Array.from(unresolved.current.values()));
   }
   useEffect(() => {
-    let open = true;
-    const risk = (event: Event) => receive((event as CustomEvent<NavigationStatus>).detail, true);
+    let sync: AbortController | undefined;
+    const cancelSync = () => sync?.abort();
+    const stop = (event: Event) => {
+      const { status, uncertain } = (event as CustomEvent<{ status: NavigationStatus; uncertain: boolean }>).detail;
+      receive(status, uncertain);
+    };
     const inline = (event: Event) => setInlineKey((event as CustomEvent<string | null>).detail);
-    riskEvents.addEventListener("risk", risk);
+    riskEvents.addEventListener("stop", stop);
     riskEvents.addEventListener("inline", inline);
     const synchronize = () => {
-      const generation = backendGeneration.current;
-      const current = () => open && generation === backendGeneration.current;
+      cancelSync();
+      sync = new AbortController();
+      const { signal } = sync;
       // A network outage can hide a terminal event from this process.
       for (const { solutionId, robotId } of unresolved.current.values()) {
         void navigationApi(solutionId, robotId)
           .status()
           .then((status) => {
-            if (current()) receive(status);
+            if (!signal.aborted) receive(status);
           })
           .catch(() => {
             /* Still unverified. */
           });
       }
-      void get<NavigationStatus[]>("/navigation/alerts")
+      void get<NavigationStatus[]>("/navigation/alerts", { cache: "no-store", signal })
         .then((items) => {
-          if (current()) items.forEach((item) => receive(item));
+          if (!signal.aborted) items.forEach((item) => receive(item));
         })
         .catch(() => {
           /* Existing alerts remain visible while offline. */
@@ -116,35 +131,27 @@ export function NavigationAlerts() {
         if (type === "navigation.status") receive(data as unknown as NavigationStatus);
       },
       synchronize,
-      () => {},
+      cancelSync,
       () => {
-        backendGeneration.current++;
+        cancelSync();
         revisions.current.clear();
         unresolved.current.clear();
         setInlineKey(null);
         setAlerts([]);
-        synchronize();
       },
     );
     return () => {
-      open = false;
+      cancelSync();
       release();
-      riskEvents.removeEventListener("risk", risk);
+      riskEvents.removeEventListener("stop", stop);
       riskEvents.removeEventListener("inline", inline);
     };
   }, []);
-  const generation = backendGeneration.current;
   const visible = alerts.filter((status) => keyOf(status) !== inlineKey);
   return visible.length ? (
     <aside className="rv-navigation-alerts">
       {visible.map((status) => (
-        <Alert
-          key={keyOf(status)}
-          status={status}
-          receive={(result) => {
-            if (generation === backendGeneration.current) receive(result);
-          }}
-        />
+        <Alert key={keyOf(status)} status={status} receive={receive} />
       ))}
     </aside>
   ) : null;

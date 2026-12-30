@@ -14,7 +14,7 @@ robot_visualization 是当前 Solution 内指定机器人的独立页面，不�
 Solutions / <Solution name> / Robots / robot_visualization
 ```
 
-返回 Robots 或离开当前页面即结束页面会话。Diagnostics 仍使用现有浮窗，不改成独立页面。
+页头右侧的 **Back to Robots** 与建图页共用 Carbon 小号 ghost 按钮，显示文字和左箭头。返回 Robots 或离开当前页面即结束页面会话。Diagnostics 仍使用现有浮窗，不改成独立页面。
 
 ## 2. 线框图索引
 

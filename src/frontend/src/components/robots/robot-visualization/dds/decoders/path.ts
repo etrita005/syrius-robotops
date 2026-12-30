@@ -85,6 +85,7 @@ export function decodePath(
 export function decodePreviewPath(value: unknown): PathPoint[] {
   const items = asArray(value);
   if (!items) return [];
+  if (items.length > MAX_PATH_POSES) throw new Error("preview path exceeds pose limit");
   const poses: PathPoint[] = [];
   for (const item of items) {
     const record = asRecord(item);

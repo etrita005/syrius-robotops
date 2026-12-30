@@ -630,7 +630,7 @@ TaskFlowEngine 持久化的 `user` 类型任务（Flow）数据 Schema：
 - 后端提供 mem_store 只读 RESTful API（`/api/memstore/...`），前端可通过此 API 读取缓存的机器人动态信息。
 - 后端提供统一 SSE 订阅端点（`GET /api/sse`），由共享 `SseManager` 管理（详见 `documents/requirements/sse-manager.md`）。所有模块的事件（含 `memstore/*`、`task-flow-engine/*` 等）通过该端点广播，按事件名命名空间区分。
 - 由于 mem_store key 格式 `robot:{solutionId}/{robotId}` 包含 `/` 字符，所有 mem_store REST API 均使用 query parameter 传递 key（如 `?key=robot:my-solution/robot-abc123`）。统一 SSE 端点 `GET /api/sse` 不接受 key 参数，前端通过单条共享连接接收全部事件并按 key 过滤。
-- SSE 连接维护心跳（每 30 秒发送 `ping` 事件），连接断开时自动清理资源。
+- SSE 默认每 5 秒发送一次 `ping`。连续三个心跳周期未收到心跳时，前端重建共享连接。重连失败时自动退避重试。最后一个订阅释放后关闭连接并清理定时器。
 
 ---
 

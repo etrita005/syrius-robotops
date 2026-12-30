@@ -504,6 +504,23 @@ test('NAV-INT-13 revoke before request and after send fences late create or stop
   assert.equal(g.device.calls.filter((c) => c.type === 'cancel').length, 1);
 });
 
+test('NAV-INT-41 statuses correlate a lost revoke with the active creation request', async () => {
+  const f = await fixture('delayed-stop');
+  assert.equal(f.status().taskRequestId, null);
+  const active = f.create();
+  assert.equal(active.taskRequestId, 'one');
+  await turn();
+  const replacement = f.replace(active);
+  assert.ok(replacement.pendingTaskId);
+  assert.equal(replacement.taskRequestId, 'one');
+  assert.equal(f.events.at(-1)?.taskRequestId, 'one');
+  f.device.result(9004);
+  await turn();
+  assert.equal(f.status().taskId, replacement.pendingTaskId);
+  assert.equal(f.status().taskRequestId, 'two');
+  assert.equal(f.events.at(-1)?.taskRequestId, 'two');
+});
+
 test('NAV-INT-08 global alert survives owner exit; verify targets only unresolved behavior and never resumes', async () => {
   const service = new NavigationService({
     mock: true,

@@ -1,47 +1,53 @@
-import { access, chmod, copyFile, mkdir, stat } from "node:fs/promises";
-import { constants } from "node:fs";
-import { dirname, join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deliveryDir, packageStagingDir, releaseRoot, targets } from "./release-targets.js";
+import { checkAssets, checkExecutable, loadAssets, publish } from "./release.js";
 
-const scriptDir = dirname(fileURLToPath(import.meta.url));
-const srcRoot = join(scriptDir, "..");
-const repoRoot = join(srcRoot, "..");
-const releaseRoot = join(repoRoot, "release");
-const configExample = join(srcRoot, "backend", "config.example.json");
-
-interface TargetBinary {
-  raw: string;
-  finalDir: string;
-  finalName: string;
-  executable: boolean;
-}
-
-const targets: TargetBinary[] = [
-  { raw: "robotops-studio-win.exe", finalDir: "windows-amd64", finalName: "robotops-studio.exe", executable: false },
-  { raw: "robotops-studio-macos", finalDir: "macos-amd64", finalName: "robotops-studio", executable: true },
-  { raw: "robotops-studio-linux", finalDir: "linux-amd64", finalName: "robotops-studio", executable: true },
-  { raw: "robotops-studio-linuxstatic", finalDir: "linux-amd64-static", finalName: "robotops-studio", executable: true },
-];
+const backend = fileURLToPath(new URL("../backend/", import.meta.url));
+const checksumFile = "robotops-studio-binaries-SHA256SUMS.txt";
+const platform = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "win" : process.platform;
+const native = `robotops-studio-${platform}-${process.arch}${platform === "win" ? ".exe" : ""}`;
 
 async function main(): Promise<void> {
-  for (const target of targets) {
-    const rawPath = join(releaseRoot, "robotops-studio", target.raw);
-    await access(rawPath, constants.F_OK);
-    const rawStat = await stat(rawPath);
-    if (rawStat.size <= 0) {
-      throw new Error(`Empty binary: ${target.raw}`);
+  const assets = await loadAssets(backend);
+  await mkdir(releaseRoot, { recursive: true });
+  const staging = await mkdtemp(join(releaseRoot, ".robotops-studio-delivery-"));
+  let keepBackup = false;
+  try {
+    const checksums: string[] = [];
+    for (const target of targets) {
+      const { raw, executable } = target;
+      const output = join(staging, executable);
+      await copyFile(join(packageStagingDir, raw), output);
+      await chmod(output, executable.endsWith(".exe") ? 0o644 : 0o755);
+      const data = await readFile(output);
+      checkExecutable(target, data);
+      checkAssets(raw, data, assets);
+      if (
+        raw === native ||
+        (process.platform === "linux" && process.arch === "x64" && raw.includes("-linuxstatic-"))
+      ) {
+        execFileSync(output, ["--health-check"], { cwd: staging, timeout: 30000, stdio: "inherit" });
+      }
+      checksums.push(`${createHash("sha256").update(data).digest("hex")}  ${executable}`);
     }
-
-    const targetDir = join(releaseRoot, target.finalDir);
-    const finalPath = join(targetDir, target.finalName);
-    await mkdir(targetDir, { recursive: true });
-    await copyFile(rawPath, finalPath);
-    await copyFile(configExample, join(targetDir, "config.example.json"));
-
-    if (target.executable) {
-      await chmod(finalPath, 0o755);
-    }
+    await copyFile(join(backend, "config.example.json"), join(staging, "config.example.json"));
+    await writeFile(join(staging, checksumFile), checksums.join("\n") + "\n");
+    await publish(staging, deliveryDir, [
+      ...targets.map(({ executable }) => executable),
+      "config.example.json",
+      checksumFile,
+    ]);
+  } catch (error) {
+    keepBackup = error instanceof AggregateError;
+    throw error;
+  } finally {
+    if (!keepBackup) await rm(staging, { recursive: true, force: true });
   }
+  process.stdout.write(`Published ${targets.length} executables to ${deliveryDir}\n`);
 }
 
 await main();

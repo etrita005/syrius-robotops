@@ -27,6 +27,7 @@ import TasksView from "./components/tasks/TasksView.js";
 import { SystemLogsView } from "./components/system-logs/SystemLogsView.js";
 import { activeSolutionManager } from "./state/activeSolutionManager.js";
 
+const RobotMappingPage = lazy(() => import("./components/robots/robot-mapping/MappingPage.js"));
 const RobotVisualizationPage = lazy(
   () => import("./components/robots/robot-visualization/RobotVisualizationPage.js")
 );
@@ -61,12 +62,14 @@ export default function App() {
   const [visualizationTarget, setVisualizationTarget] = useState<{
     solutionId: string;
     robotId: string;
+    mapping?: boolean;
   } | null>(null);
   const [inWorkspace, setInWorkspace] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(getStoredTheme);
 
   const isWorkspaceOpen = inWorkspace && activeId !== null;
   const visualization = visualizationTarget?.solutionId === activeId ? visualizationTarget : null;
+  const RobotPage = visualization?.mapping ? RobotMappingPage : RobotVisualizationPage;
   const isDark = theme === "g100";
   const textSecondary = isDark ? "#c6c6c6" : "#525252";
   const sidebarBorder = isDark ? "#393939" : "#e0e0e0";
@@ -143,9 +146,9 @@ export default function App() {
         <div style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "hidden" }}>
           {visualization ? (
             <Suspense
-              fallback={<div role="status" style={{ padding: "1.5rem" }}>Loading robot visualization...</div>}
+              fallback={<div role="status" style={{ padding: "1.5rem" }}>Loading robot {visualization.mapping ? "mapping" : "visualization"}...</div>}
             >
-              <RobotVisualizationPage
+              <RobotPage
                 key={`${visualization.solutionId}:${visualization.robotId}`}
                 solutionId={visualization.solutionId}
                 robotId={visualization.robotId}
@@ -160,6 +163,7 @@ export default function App() {
                   key={activeId}
                   solutionId={activeId}
                   onBackToSolutions={leaveWorkspace}
+                  onOpenMapping={(robotId) => setVisualizationTarget({ solutionId: activeId, robotId, mapping: true })}
                   onOpenVisualization={(robotId) => {
                     setVisualizationTarget({ solutionId: activeId, robotId });
                   }}

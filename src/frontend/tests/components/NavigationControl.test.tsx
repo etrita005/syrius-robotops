@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { subscribeSseEvents } from "../../src/api/sseClient";
 import { NavigationAlerts } from "../../src/components/robots/robot-visualization/state/navigationAlerts";
 import { SiteObjectPanel } from "../../src/components/robots/robot-visualization/components/SiteObjectPanel";
 import { NavigationControlPanel } from "../../src/components/robots/robot-visualization/components/NavigationControlPanel";
@@ -24,6 +25,10 @@ const running = { ...idle, revision: 1, state: "Running", taskId: "T", target: a
 const accepted = running;
 const requests: { action: string; body: Record<string, unknown>; sketchId: string | null }[] = [];
 let stream: EventTarget;
+let releaseStream: () => void;
+function announce(instanceId = "old") {
+  stream.dispatchEvent(new MessageEvent("connected", { data: JSON.stringify({ instanceId, heartbeatMs: 5000 }) }));
+}
 const responses = new Map<string, Promise<unknown>>();
 
 function delay(action: string) {
@@ -49,6 +54,8 @@ beforeEach(() => {
       close() {}
     },
   );
+  releaseStream = subscribeSseEvents(() => {});
+  announce();
   latestDataStore.set("nav_global_map", {});
   vi.spyOn(connectionManager, "getStatus").mockReturnValue({ state: "connected" });
   vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
@@ -63,6 +70,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  releaseStream();
   requests.length = 0;
   responses.clear();
   latestDataStore.clear();
@@ -247,7 +255,7 @@ it("NAV-INT-11 ignores foreign or old events and keeps Stop available across str
   expect(model.current.control.canStop).toBe(true);
   const resume = delay("status");
   act(() => {
-    stream.dispatchEvent(new Event("open"));
+    announce();
   });
   await act(async () => finishRefresh(snapshot));
   expect(model.current.startReason).toContain("Waiting");
@@ -263,7 +271,7 @@ it("keeps reconnect locked on foreign or pre-outage status until verified", asyn
     responses.set("status", Promise.resolve(status));
     await act(async () => {
       stream.dispatchEvent(new Event("error"));
-      stream.dispatchEvent(new Event("open"));
+      announce();
     });
     act(() => model.current.map.onFocus(a.id));
     expect(model.current.startReason).toContain("Waiting");
@@ -296,6 +304,7 @@ it("NAV-INT-09 reconnects without renewals and stops by task ID before connectin
   vi.useFakeTimers();
   responses.set("status", Promise.resolve(running));
   const { result } = renderHook(() => useNavigationControl("S", "R", "", false));
+  const ping = setInterval(() => stream.dispatchEvent(new MessageEvent("ping")), 5000);
   await act(async () => vi.advanceTimersByTimeAsync(30000).then(() => {}));
   expect(result.current.enabled).toBe(false);
   expect(result.current.control.canStop).toBe(true);
@@ -306,6 +315,7 @@ it("NAV-INT-09 reconnects without renewals and stops by task ID before connectin
   });
   await act(async () => vi.advanceTimersByTimeAsync(10000).then(() => {}));
   expect(result.current.control.canStop).toBe(false);
+  clearInterval(ping);
   expect(requests.map((r) => r.action)).toEqual(["status", "stop"]);
   expect(requests.at(-1)?.body.taskId).toBe("T");
   expect(requests.at(-1)?.body).not.toHaveProperty("leaseToken");
@@ -462,4 +472,242 @@ it("TC-E2E-NAV-018 starts the current live draft without a checkbox and validate
   expect(control.canStop).toBe(true);
   await act(async () => pose("new"));
   expect(requests.some((r) => ["stop", "revoke"].includes(r.action))).toBe(false);
+});
+
+it("NAV-INT-39 drops stale snapshots after restart and accepts new low-revision alerts", async () => {
+  const model = await open();
+  const old = { ...running, state: "Unconfirmed", revision: 23 };
+  const finishAlerts = delay("alerts");
+  render(<NavigationAlerts />);
+  const finishStatus = delay("status");
+  act(() => {
+    stream.dispatchEvent(new MessageEvent("navigation.status", { data: JSON.stringify(old) }));
+    stream.dispatchEvent(new Event("error"));
+    announce();
+  });
+  expect(model.current.status?.state).toBe("Unconfirmed");
+  expect(screen.getByTestId("navigation-alert")).toBeVisible();
+
+  responses.set("status", Promise.resolve(idle));
+  responses.set("alerts", Promise.resolve([]));
+  await act(async () => {
+    announce("new");
+  });
+  await act(async () => {
+    finishStatus(old);
+    finishAlerts([old]);
+  });
+  expect(model.current.status?.state).toBe("Idle");
+  expect(screen.queryByTestId("navigation-alert")).toBeNull();
+  act(() => {
+    stream.dispatchEvent(new MessageEvent("navigation.status", { data: JSON.stringify({ ...old, revision: 1 }) }));
+  });
+  expect(model.current.status?.revision).toBe(1);
+  expect(screen.getByTestId("navigation-alert")).toBeVisible();
+  expect(requests.every((r) => ["alerts", "status", "points"].includes(r.action))).toBe(true);
+});
+
+it("NAV-INT-40 ignores a device check from the previous backend even if the visual session is unchanged", async () => {
+  const model = await open();
+  const finish = delay("status");
+  const check = model.current.control.checkDevice();
+  responses.set("status", Promise.resolve(idle));
+  await act(async () => announce("new"));
+  await act(async () => {
+    finish({ ...running, state: "Unconfirmed", revision: 42 });
+    await check;
+  });
+  expect(model.current.status?.state).toBe("Idle");
+  expect(model.current.status?.revision).toBe(0);
+});
+
+it("NAV-INT-40 rejects late stop feedback after leaving the page and restarting", async () => {
+  responses.set("alerts", Promise.resolve([]));
+  responses.set("status", Promise.resolve(running));
+  render(<NavigationAlerts />);
+  const { result, unmount } = renderHook(() => useNavigationControl("S", "R", "visual", true));
+  await act(async () => result.current.control.toggle());
+  const finish = delay("stop");
+  act(() => {
+    void result.current.control.stop();
+  });
+  unmount();
+  await act(async () => announce("new"));
+  await act(async () => finish({ ...running, state: "Unconfirmed", revision: 8 }));
+  expect(screen.queryByTestId("navigation-alert")).toBeNull();
+});
+
+it("NAV-INT-40 never verifies an old task using a delayed retry lookup after restart", async () => {
+  const model = await open();
+  responses.set("alerts", Promise.resolve([]));
+  render(<NavigationAlerts />);
+  act(() => model.current.map.onFocus(a.id));
+  await act(() => model.current.control.start());
+  responses.set("stop", Promise.reject(new Error("offline")));
+  responses.set("status", Promise.resolve(running));
+  await act(() => model.current.control.stop());
+  const finish = delay("status");
+  fireEvent.click(screen.getByTestId("navigation-retry"));
+  responses.set("status", Promise.resolve(idle));
+  await act(async () => announce("new"));
+  await act(async () => finish({ ...running, state: "Unconfirmed", revision: 3 }));
+  expect(requests.filter((r) => r.action === "verify")).toEqual([]);
+  expect(screen.queryByTestId("navigation-alert")).toBeNull();
+});
+
+it("NAV-INT-41 never clears a lost revoke on an idle snapshot without a task ID", async () => {
+  const model = await open();
+  responses.set("alerts", Promise.resolve([]));
+  render(<NavigationAlerts />);
+  const finishCreate = delay("tasks");
+  act(() => {
+    model.current.map.onFocus(a.id);
+    void model.current.control.start();
+  });
+  responses.set("revoke", Promise.reject(new Error("offline")));
+  await act(() => model.current.control.stop());
+  expect(screen.getByTestId("navigation-alert")).toBeVisible();
+  await act(async () => {
+    stream.dispatchEvent(new Event("error"));
+    announce();
+  });
+  expect(screen.getByTestId("navigation-alert")).toBeVisible();
+  const { requestId } = requests.find((r) => r.action === "tasks")!.body;
+  const terminal = { ...running, state: "Stopped", revision: 4 };
+  const deliver = (data: object) => {
+    stream.dispatchEvent(new MessageEvent("navigation.status", { data: JSON.stringify(data) }));
+  };
+  act(() => deliver({ ...terminal, taskId: "unrelated", taskRequestId: "other" }));
+  expect(screen.getByTestId("navigation-alert")).toBeVisible();
+  responses.set("status", Promise.resolve({ ...running, state: "Unconfirmed", taskRequestId: "other" }));
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("navigation-retry"));
+  });
+  expect(requests.some((r) => r.action === "verify")).toBe(false);
+  await act(async () => finishCreate(running));
+  act(() => deliver({ ...terminal, taskRequestId: requestId }));
+  expect(screen.queryByTestId("navigation-alert")).toBeNull();
+  expect(requests.filter((r) => r.action === "revoke")).toHaveLength(1);
+});
+
+it("NAV-INT-41 discards an old alert list overtaken by a second connection to the same process", async () => {
+  const finishOld = delay("alerts");
+  render(<NavigationAlerts />);
+  responses.set("alerts", Promise.resolve([]));
+  await act(async () => {
+    stream.dispatchEvent(new Event("error"));
+    announce();
+  });
+  await act(async () => finishOld([{ ...running, state: "Unconfirmed", revision: 10 }]));
+  expect(screen.queryByTestId("navigation-alert")).toBeNull();
+});
+
+it("NAV-INT-42 reconciles a missed stop alert and its matching terminal state from page reads", async () => {
+  responses.set("alerts", Promise.resolve([]));
+  responses.set("status", Promise.resolve({ ...running, state: "Unconfirmed", revision: 7 }));
+  render(<NavigationAlerts />);
+  const { result: model } = renderHook(() => useNavigationControl("S", "R", "visual", true));
+  await act(async () => model.current.control.toggle());
+  expect(screen.getByTestId("navigation-alert")).toBeVisible();
+  responses.set("status", Promise.resolve({ ...running, state: "Stopped", taskId: "other", revision: 8 }));
+  await act(model.current.control.refresh);
+  expect(screen.getByTestId("navigation-alert")).toBeVisible();
+  responses.set("status", Promise.resolve({ ...running, state: "Stopped", revision: 9 }));
+  await act(model.current.control.refresh);
+  expect(screen.queryByTestId("navigation-alert")).toBeNull();
+});
+
+it("NAV-INT-43 toggles only the map points and keeps the selection and active task", async () => {
+  const model = await open();
+  act(() => model.current.control.edit({ focusedId: a.id, checkedIds: [b.id] }));
+  await act(model.current.control.start);
+  expect(model.current.showMapPoints).toBe(true);
+  expect(model.current.map.points).toEqual([a, b]);
+  const before = requests.slice();
+  act(() => model.current.setShowMapPoints(false));
+  expect(model.current.map.points).toEqual([]);
+  expect(model.current.points).toEqual([a, b]);
+  expect(model.current.checkedIds).toEqual([b.id]);
+  expect(model.current.focusedId).toBe(a.id);
+  expect(model.current.status?.taskId).toBe(running.taskId);
+  expect(model.current.control.canStop).toBe(true);
+  expect(model.current.startReason).toBe("");
+  act(() => model.current.setShowMapPoints(true));
+  expect(model.current.map.points).toEqual([a, b]);
+  expect(requests).toEqual(before);
+});
+
+it("NAV-INT-44 keeps the current task and hidden points through late submissions and refreshes", async () => {
+  const model = await open();
+  const { control } = model.current;
+  const submit = delay("tasks");
+  act(() => {
+    control.edit({ focusedId: a.id });
+    void control.start();
+    model.current.setShowMapPoints(false);
+  });
+  expect(model.current.submitting).toBe(true);
+  await act(async () => submit(running));
+  expect(model.current.status?.taskId).toBe(running.taskId);
+  const refresh = delay("points");
+  responses.set("status", Promise.resolve(running));
+  act(() => {
+    void control.refresh();
+    latestDataStore.clear();
+    latestDataStore.set("nav_global_map", {});
+  });
+  const updated = { ...b, x: 123 };
+  await act(async () => refresh({ ...snapshot, points: [a, updated], pointsVersion: "2" }));
+  expect(model.current.map.points).toEqual([]);
+  expect(model.current.points).toEqual([a, updated]);
+  expect(model.current.control.canStop).toBe(true);
+  act(() => model.current.setShowMapPoints(true));
+  expect(model.current.map.points).toEqual([a, updated]);
+  expect(model.current.map.targetId).toBe(a.id);
+  expect(requests.map(({ action }) => action)).toEqual(["status", "points", "status", "tasks", "points", "status"]);
+});
+
+it("combines select all, clear and invert independently of point visibility and focus", async () => {
+  function Panel() {
+    return <NavigationControlPanel model={useNavigationControl("S", "R", "visual", true)} />;
+  }
+  render(<Panel />);
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("navigation-toggle"));
+  });
+  const all = screen.getByRole("checkbox", { name: "Select all" }) as HTMLInputElement;
+  const visibility = screen.getByRole("switch", { name: "Show points on map" });
+  const first = screen.getByLabelText("Select A") as HTMLInputElement;
+  const second = screen.getByLabelText("Select B") as HTMLInputElement;
+  expect(all.checked).toBe(false);
+  expect(all.indeterminate).toBe(false);
+  fireEvent.click(screen.getByText("A"));
+  fireEvent.click(first);
+  expect(all.indeterminate).toBe(true);
+  fireEvent.click(all, { shiftKey: true });
+  expect(first.checked).toBe(false);
+  expect(second.checked).toBe(true);
+  expect(all.indeterminate).toBe(true);
+  fireEvent.click(visibility);
+  fireEvent.click(all);
+  expect(all.checked).toBe(true);
+  expect(all.indeterminate).toBe(false);
+  expect(screen.getByText("2 / 2 checked")).toBeTruthy();
+  fireEvent.click(all);
+  expect(screen.getByText("0 / 2 checked")).toBeTruthy();
+  expect(visibility.getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByText("A").closest("button")?.getAttribute("aria-pressed")).toBe("true");
+  expect(requests.some((r) => r.action === "tasks")).toBe(false);
+});
+
+it("disables bulk selection while there are no valid points", async () => {
+  responses.set("points", Promise.resolve({ ...snapshot, points: [] }));
+  function Panel() {
+    return <NavigationControlPanel model={useNavigationControl("S", "R", "visual", true)} />;
+  }
+  render(<Panel />);
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("navigation-toggle"));
+  });
+  expect(screen.getByRole("checkbox", { name: "Select all" }).hasAttribute("disabled")).toBe(true);
 });

@@ -484,6 +484,8 @@ Esc 和关闭按钮先关闭对话框以恢复焦点，再切回缩略图。浮�
 
 ## 9. UI/UX 设计
 
+与建图页共用 [BackToRobotsButton](../../src/frontend/src/components/robots/BackToRobotsButton.tsx)。使用 Carbon 小号 ghost 按钮，在页头右侧显示 Back to Robots 及左箭头。加载、错误和已连接状态均保留入口。点击仍执行可视化页原有的返回及资源清理流程。
+
 UI/UX 规格与线框图位于：
 
 - [robot_visualization UI/UX 规格](../ui-ux/solution-management/robots/robot-visualization/ui_ux_spec.md)
