@@ -10,7 +10,11 @@ import {
   Checkbox,
 } from "@carbon/react";
 import { SortAscending, SortDescending, ArrowsVertical } from "@carbon/react/icons";
-import type { TaskTypeDefinition } from "../../data/taskRegistry.js";
+import {
+  getTaskParamOption,
+  isParamVisible,
+  type TaskTypeDefinition,
+} from "../../data/taskRegistry.js";
 import type { StoredRobotData } from "../../types/robot.js";
 import { formatAddressDisplay } from "../../types/robot.js";
 import type { ArtifactMeta } from "../../types/artifact.js";
@@ -237,7 +241,7 @@ export default function CreateTaskModal({
         return (
           thresholdParamsError() === null &&
           Object.entries(selectedTaskType.params)
-            .filter(([, desc]) => desc.required)
+            .filter(([, desc]) => desc.required && isParamVisible(desc, params))
             .every(([key]) => !!params[key])
         );
       case 4:
@@ -266,7 +270,7 @@ export default function CreateTaskModal({
         Array.from(selectedRobotIds),
         manualDeviceIdEnabled ? manualDeviceIds : [],
         selectedTaskType,
-        params
+        getSubmissionParams()
       );
     } catch (err) {
       setError((err as Error).message);
@@ -281,6 +285,31 @@ export default function CreateTaskModal({
   };
 
   const selectedTypeParams = selectedTaskType?.params ?? {};
+
+  const handleParamChange = (paramKey: string, value: string) => {
+    const next = { ...params, [paramKey]: value };
+    const isController = Object.values(selectedTypeParams).some(
+      (desc) => desc.visibleWhen?.param === paramKey
+    );
+    for (const [key, desc] of Object.entries(selectedTypeParams)) {
+      if (isController && desc.visibleWhen?.param === paramKey) {
+        next[key] = "";
+      } else if (!isParamVisible(desc, next)) {
+        next[key] = "";
+      }
+    }
+    setParams(next);
+  };
+
+  const getSubmissionParams = (): Record<string, string> => {
+    const result = { ...params };
+    for (const [key, desc] of Object.entries(selectedTypeParams)) {
+      if (desc.visibleWhen && result[key] === undefined) {
+        result[key] = "";
+      }
+    }
+    return result;
+  };
 
   const renderStepContent = () => {
     switch (step) {
@@ -518,7 +547,9 @@ export default function CreateTaskModal({
       <p style={{ marginBottom: "1rem", fontWeight: 500, fontSize: "0.875rem" }}>
         Task: {selectedTaskType?.name}
       </p>
-      {Object.entries(selectedTypeParams).map(([paramKey, paramDesc]) => (
+      {Object.entries(selectedTypeParams)
+        .filter(([, paramDesc]) => isParamVisible(paramDesc, params))
+        .map(([paramKey, paramDesc]) => (
         <div key={paramKey} style={{ marginBottom: "1.5rem" }}>
           {paramDesc.type !== "checkbox" && (
             <p style={{ marginBottom: "0.5rem", fontSize: "0.875rem", fontWeight: 500 }}>
@@ -602,7 +633,19 @@ export default function CreateTaskModal({
               hideLabel
               placeholder={`Enter ${paramDesc.label.toLowerCase()}...`}
               value={params[paramKey] ?? ""}
-              onChange={(e) => setParams({ ...params, [paramKey]: e.target.value })}
+              onChange={(e) => handleParamChange(paramKey, e.target.value)}
+            />
+          )}
+          {paramDesc.type === "password" && (
+            <TextInput
+              id={`param-${paramKey}`}
+              labelText=""
+              hideLabel
+              type="password"
+              autoComplete="new-password"
+              placeholder={`Enter ${paramDesc.label.toLowerCase()}...`}
+              value={params[paramKey] ?? ""}
+              onChange={(e) => handleParamChange(paramKey, e.target.value)}
             />
           )}
           {paramDesc.type === "number" && (
@@ -613,7 +656,7 @@ export default function CreateTaskModal({
               type="number"
               placeholder={`Enter ${paramDesc.label.toLowerCase()}...`}
               value={params[paramKey] ?? ""}
-              onChange={(e) => setParams({ ...params, [paramKey]: e.target.value })}
+              onChange={(e) => handleParamChange(paramKey, e.target.value)}
             />
           )}
           {paramDesc.type === "select" && (
@@ -623,24 +666,32 @@ export default function CreateTaskModal({
               hideLabel
               noLabel
               value={params[paramKey] ?? ""}
-              onChange={(e) => setParams({ ...params, [paramKey]: e.target.value })}
+              onChange={(e) => handleParamChange(paramKey, e.target.value)}
             >
               <SelectItem value="" text={`Select ${paramDesc.label.toLowerCase()}...`} />
-              {(paramDesc.options ?? []).map((opt) => (
-                <SelectItem key={opt} value={opt} text={opt} />
-              ))}
+              {(paramDesc.options ?? []).map((opt) => {
+                const option = getTaskParamOption(opt);
+                return (
+                  <SelectItem
+                    key={option.value}
+                    value={option.value}
+                    text={option.label}
+                  />
+                );
+              })}
             </Select>
           )}
           {paramDesc.type === "multiselect" && (
             <div style={{ maxHeight: "200px", overflow: "auto", border: `1px solid ${borderLight}` }}>
               {(paramDesc.options ?? []).map((opt) => {
+                const option = getTaskParamOption(opt);
                 const selectedValues = (params[paramKey] ?? "")
                   .split(",")
                   .filter(Boolean);
-                const isSelected = selectedValues.includes(opt);
+                const isSelected = selectedValues.includes(option.value);
                 return (
                   <div
-                    key={opt}
+                    key={option.value}
                     style={{
                       display: "flex",
                       alignItems: "center",
@@ -650,8 +701,8 @@ export default function CreateTaskModal({
                     }}
                     onClick={() => {
                       const next = new Set(selectedValues);
-                      if (next.has(opt)) next.delete(opt);
-                      else next.add(opt);
+                      if (next.has(option.value)) next.delete(option.value);
+                      else next.add(option.value);
                       setParams({ ...params, [paramKey]: Array.from(next).join(",") });
                     }}
                   >
@@ -660,9 +711,9 @@ export default function CreateTaskModal({
                       checked={isSelected}
                       readOnly
                       style={{ marginRight: "0.75rem" }}
-                      aria-label={`Select process ${opt}`}
+                      aria-label={`Select process ${option.label}`}
                     />
-                    <span style={{ fontSize: "0.875rem" }}>{opt}</span>
+                    <span style={{ fontSize: "0.875rem" }}>{option.label}</span>
                   </div>
                 );
               })}
@@ -704,17 +755,30 @@ export default function CreateTaskModal({
       .map((r) => r.alias)
       .join(", ");
 
-    const paramSummary = Object.entries(selectedTypeParams).map(([paramKey, paramDesc]) => {
-      let value = params[paramKey] ?? paramDesc.defaultValue ?? "(not set)";
-      if (paramDesc.type === "checkbox") {
-        value = value === "true" ? "Yes" : "No";
-      }
-      if (paramDesc.type === "artifact" && params[paramKey]) {
-        const art = artifacts.find((a) => a.id === params[paramKey]);
-        if (art) value = `${art.fileName} (${formatFileSize(art.size)})`;
-      }
-      return { label: paramDesc.label, value };
-    });
+    const paramSummary = Object.entries(selectedTypeParams)
+      .filter(([, paramDesc]) => isParamVisible(paramDesc, params))
+      .map(([paramKey, paramDesc]) => {
+        let value = params[paramKey] ?? paramDesc.defaultValue ?? "(not set)";
+        if (paramDesc.type === "checkbox") {
+          value = value === "true" ? "Yes" : "No";
+        }
+        if (paramDesc.type === "select") {
+          const option = (paramDesc.options ?? [])
+            .map(getTaskParamOption)
+            .find((opt) => opt.value === value);
+          if (option) {
+            value = option.label;
+          }
+        }
+        if (paramDesc.type === "password") {
+          value = value ? "••••••••" : "(not set)";
+        }
+        if (paramDesc.type === "artifact" && params[paramKey]) {
+          const art = artifacts.find((a) => a.id === params[paramKey]);
+          if (art) value = `${art.fileName} (${formatFileSize(art.size)})`;
+        }
+        return { label: paramDesc.label, value };
+      });
 
     return (
       <div>
@@ -758,6 +822,7 @@ export default function CreateTaskModal({
         submitting ? "Creating..." : step < 4 ? "Next" : "Create"
       }
       secondaryButtonText={step > 1 ? "Back" : "Cancel"}
+      onSecondarySubmit={step > 1 ? handleBack : handleClose}
       onRequestSubmit={
         step < 4
           ? () => handleNext()

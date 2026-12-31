@@ -1937,6 +1937,48 @@ def page_set_thresholds_step3_params():
     print(f"Saved {os.path.relpath(path, BASE_DIR)}")
 
 # ---------------------------------------------------------------------------
+# Tasks: 09 — Configure Robot Network Step 3 (Params)
+# ---------------------------------------------------------------------------
+def page_configure_robot_network_step3_params():
+    W, H = 1200, 800
+    img = Image.new("RGB", (W, H), "#f4f4f4")
+    draw = ImageDraw.Draw(img)
+    page_tasks_list()
+    draw.rectangle([0, 0, W, H], fill="#00000080")
+    mx, my, mw, mh = 260, 90, 680, 620
+    draw.rectangle([mx, my, mx + mw, my + mh], fill="white", outline="#c6c6c6", width=1)
+    draw.text((mx + 24, my + 20), "Create Task", fill="#161616", font=FONT_LG)
+    draw_step_indicator(draw, mx, my + 60, ["Type", "Robots", "Params", "Confirm"], 3)
+
+    draw.text((mx + 24, my + 110), "Step 3: Configure Parameters", fill="#161616", font=FONT_MD)
+    draw.text((mx + 24, my + 132), "Task: Configure Robot Network", fill="#525252", font=FONT_SM)
+    draw.text((mx + 24, my + 148), "Choose the SSID security type, then enter the SSID and required credentials.", fill="#8d8d8d", font=FONT_SM)
+
+    fields = [
+        ("Security Type *", "WPA/WPA2-Enterprise (PEAP)  ▾"),
+        ("SSID *", "CorpWiFi"),
+        ("Username *", "ops@example.com"),
+        ("Password *", "••••••••••••"),
+    ]
+    px1, px2 = mx + 24, mx + mw - 24
+    py = my + 186
+    for label, value in fields:
+        draw.text((px1, py), label, fill="#161616", font=FONT_SM)
+        draw_input(draw, (px1, py + 22, px2, py + 58), placeholder="")
+        draw.text((px1 + 12, py + 33), value, fill="#161616", font=FONT_SM)
+        py += 84
+
+    draw.text((px1, py + 2), "Username and Password are shown only for WPA/WPA2-Enterprise (PEAP).", fill="#8d8d8d", font=FONT_SM)
+    draw.text((px1, py + 22), "WPA/WPA2-Personal and WPA3-Personal require only Password; Open requires only SSID.", fill="#8d8d8d", font=FONT_SM)
+
+    draw_button(draw, (mx + mw - 320, my + mh - 60, mx + mw - 220, my + mh - 28), "Back")
+    draw_button(draw, (mx + mw - 110, my + mh - 60, mx + mw - 24, my + mh - 28), "Next", bg="#0f62fe", fg="white")
+
+    path = os.path.join(TASKS_DIR, "09_configure_robot_network_step3_params.png")
+    img.save(path)
+    print(f"Saved {os.path.relpath(path, BASE_DIR)}")
+
+# ---------------------------------------------------------------------------
 # Tasks: 06 — Delete Task Confirm Modal
 # ---------------------------------------------------------------------------
 def page_delete_task_confirm():
@@ -3730,6 +3772,7 @@ if __name__ == "__main__":
     page_delete_task_confirm()
     page_deploy_applet_engine_config_step3()
     page_set_thresholds_step3_params()
+    page_configure_robot_network_step3_params()
 
     # Download Alpha2 Map (sub-module, special task)
     page_download_alpha2_map_step1()

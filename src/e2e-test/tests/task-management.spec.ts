@@ -123,8 +123,8 @@ test.describe("Task Management", () => {
     const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
 
-    // All 25 multi-robot task types should show "Multiple robots"
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    // All multi-robot task types should show "Multiple robots"
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
 
     // Verify the single-robot task type is present
     await expect(modal.getByText("Robot selection: Single robot")).toBeVisible();
@@ -263,8 +263,8 @@ test.describe("Task Management", () => {
     const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
     await expect(modal).toBeVisible({ timeout: 5000 });
 
-    // All 25 multi-robot task types should show "Multiple robots"
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    // All multi-robot task types should show "Multiple robots"
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
   });
 
   test("TC-E2E-TASK-013: Update IoT Gateway Config leads to multi-robot step 2", async ({
@@ -627,7 +627,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install App")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
   });
 
   test("TC-E2E-TASK-020: Install App leads to multi-robot step 2 then params step", async ({
@@ -692,7 +692,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Upgrade Alpha1.9 Movebase")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
   });
 
   test("TC-E2E-A19MB-002: Upgrade Alpha1.9 Movebase shows multi-robot selection", async ({
@@ -746,7 +746,7 @@ test.describe("Deploy GGR3 Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install Dragonball3 firmware")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
   });
 
   test("TC-E2E-DB3-003: Install Dragonball3 firmware leads to multi-robot step 2", async ({
@@ -838,7 +838,7 @@ test.describe("Install Deb Package", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Install Deb Package", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
   });
 
   test("TC-E2E-DEB-003: Install Deb Package leads to robot selection and params step", async ({
@@ -933,7 +933,7 @@ test.describe("Update Algorithm Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Update Algorithm Config", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
   });
 
   test("TC-E2E-UAC-002: Update Algorithm Config selection leads to multi-robot step 2", async ({
@@ -1054,7 +1054,7 @@ test.describe("Update Flagfile Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Update Flagfile Config", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
   });
 
   test("TC-E2E-FFC-002: Update Flagfile Config selection leads to multi-robot step 2", async ({
@@ -1208,7 +1208,7 @@ test.describe("Update VRS Config", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Update VRS Config", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
   });
 
   test("TC-E2E-VRS-002: Update VRS Config selection leads to multi-robot step 2", async ({
@@ -1347,7 +1347,7 @@ test.describe("Blackbox Log Collection", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Collect BlackBox Logs")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
   });
 
   test("TC-E2E-BBL-002: full wizard flow completes and result details show the S3 link", async ({
@@ -1626,7 +1626,7 @@ test.describe("Robot Power Tasks", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Shutdown Robots", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
 
     await modal.getByText("Shutdown Robots", { exact: true }).click();
     await appPage.waitForTimeout(300);
@@ -1728,7 +1728,7 @@ test.describe("Set Charging Thresholds Tasks", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Set Charging Thresholds", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
 
     await modal.getByText("Set Charging Thresholds", { exact: true }).click();
     await appPage.waitForTimeout(300);
@@ -1826,6 +1826,162 @@ test.describe("Set Charging Thresholds Tasks", () => {
   });
 });
 
+test.describe("Configure Robot Network Tasks", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let solutionId: string;
+
+  test.beforeAll(async ({ apiURL }) => {
+    const meta = await createSolutionViaAPI(
+      apiURL,
+      "Robot Network Task Solution",
+      "E2E robot network test",
+    );
+    solutionId = meta.id;
+    await addRobotViaAPI(apiURL, solutionId, "192.168.1.10");
+    await addRobotViaAPI(apiURL, solutionId, "192.168.1.11");
+  });
+
+  test.afterAll(async ({ apiURL }) => {
+    await deleteSolutionViaAPI(apiURL, solutionId).catch(() => {});
+  });
+
+  test("TC-E2E-CRN-001: Configure Robot Network conditionally renders credentials and validates them", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "Robot Network Task Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage.getByRole("button", { name: "Create your first task" }).click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
+
+    await modal.getByText("Configure Robot Network", { exact: true }).click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByLabel("Select all robots").check();
+    await expect(modal.getByText("2 robots selected")).toBeVisible();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await expect(modal.locator("#param-securityType")).toBeVisible();
+    await expect(modal.locator("#param-ssid")).toBeVisible();
+    await expect(modal.locator("#param-username")).toHaveCount(0);
+    await expect(modal.locator("#param-password")).toHaveCount(0);
+    await expect(modal.getByRole("button", { name: "Next" })).toBeDisabled();
+
+    // Open network: only SSID is required; username/password are absent.
+    await modal.locator("#param-securityType").selectOption("open");
+    await expect(modal.locator("#param-username")).toHaveCount(0);
+    await expect(modal.locator("#param-password")).toHaveCount(0);
+    await modal.locator("#param-ssid").fill("GuestWiFi");
+    await expect(modal.getByRole("button", { name: "Next" })).toBeEnabled();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(300);
+    await expect(modal.getByText("Open (No encryption)")).toBeVisible();
+    await expect(modal.getByText("Username:")).toHaveCount(0);
+    await expect(modal.getByText("Password:")).toHaveCount(0);
+    await modal.getByRole("button", { name: "Back" }).click();
+    await appPage.waitForTimeout(300);
+
+    // WPA/WPA2-Personal: password only and masked.
+    await modal.locator("#param-securityType").selectOption("wpa-psk");
+    await expect(modal.locator("#param-username")).toHaveCount(0);
+    await expect(modal.locator("#param-password")).toHaveCount(1);
+    await expect(modal.locator("#param-password")).toHaveAttribute("type", "password");
+    await modal.locator("#param-ssid").fill("RobotOpsTestWiFi");
+    await expect(modal.getByRole("button", { name: "Next" })).toBeDisabled();
+    await modal.locator("#param-password").fill("TestPassw0rd!");
+    await expect(modal.getByRole("button", { name: "Next" })).toBeEnabled();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(300);
+    await expect(modal.getByText("••••••••")).toBeVisible();
+    await expect(modal.getByText("TestPassw0rd!")).toHaveCount(0);
+    await modal.getByRole("button", { name: "Back" }).click();
+    await appPage.waitForTimeout(300);
+
+    // WPA/WPA2-Enterprise: username and password are both visible and required.
+    await modal.locator("#param-securityType").selectOption("wpa-eap");
+    await expect(modal.locator("#param-username")).toBeVisible();
+    await expect(modal.locator("#param-password")).toBeVisible();
+    await expect(modal.getByRole("button", { name: "Next" })).toBeDisabled();
+    await modal.locator("#param-ssid").fill("CorpWiFi");
+    await modal.locator("#param-username").fill("ops@example.com");
+    await expect(modal.getByRole("button", { name: "Next" })).toBeDisabled();
+    await modal.locator("#param-password").fill("EapPassw0rd!");
+    await expect(modal.getByRole("button", { name: "Next" })).toBeEnabled();
+
+    await appPage.keyboard.press("Escape");
+    await appPage.waitForTimeout(300);
+  });
+
+  test("TC-E2E-CRN-002: Configure Robot Network creates one flow per robot and displays the new IP", async ({
+    appPage,
+  }) => {
+    await openSolutionInWorkspace(appPage, "Robot Network Task Solution");
+    await clickSidebarTab(appPage, "Tasks");
+
+    await appPage
+      .getByRole("button", { name: /^Create (Task|your first task)$/ })
+      .first()
+      .click();
+    await appPage.waitForTimeout(500);
+
+    const modal = appPage.locator(".cds--modal-container").filter({ hasText: "Create Task" }).first();
+    await expect(modal).toBeVisible({ timeout: 5000 });
+
+    await modal.getByText("Configure Robot Network", { exact: true }).click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.getByLabel("Select all robots").check();
+    await expect(modal.getByText("2 robots selected")).toBeVisible();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(500);
+
+    await modal.locator("#param-securityType").selectOption("wpa-psk");
+    await modal.locator("#param-ssid").fill("RobotOpsTestWiFi");
+    await modal.locator("#param-password").fill("TestPassw0rd!");
+    await expect(modal.getByRole("button", { name: "Next" })).toBeEnabled();
+    await modal.getByRole("button", { name: "Next" }).click();
+    await appPage.waitForTimeout(300);
+    await modal.getByRole("button", { name: "Create" }).click();
+    await appPage.waitForTimeout(1000);
+
+    await expect(
+      appPage.locator("tr").filter({ hasText: "Configure Robot Network" })
+    ).toHaveCount(2, { timeout: 15000 });
+    await expect(appPage.getByText("Success", { exact: true }).first()).toBeVisible({
+      timeout: 30000,
+    });
+
+    const row = appPage
+      .locator("tr")
+      .filter({ hasText: "Configure Robot Network" })
+      .first();
+    await expect(row.getByText("192.168.1.50").first()).toBeVisible({ timeout: 30000 });
+    await expect(row.getByTitle("Copy IP address")).toBeVisible();
+
+    await row.getByRole("button", { name: "Details" }).click();
+    await appPage.waitForTimeout(500);
+    const detailModal = appPage
+      .locator(".cds--modal-container")
+      .filter({ hasText: "Task Result Details" });
+    await expect(detailModal).toBeVisible({ timeout: 5000 });
+    await expect(detailModal.getByText("wifiIp")).toBeVisible();
+    await expect(detailModal.getByText("192.168.1.50").first()).toBeVisible();
+    await expect(detailModal.getByRole("button", { name: "Copy" }).first()).toBeVisible();
+    await appPage.keyboard.press("Escape");
+    await appPage.waitForTimeout(300);
+  });
+});
+
 test.describe("Backup Calibration Result", () => {
   test.describe.configure({ mode: "serial" });
 
@@ -1859,7 +2015,7 @@ test.describe("Backup Calibration Result", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Backup Calibration Result")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
 
     // Close modal to avoid stale state in next test
     await appPage.keyboard.press("Escape");
@@ -2033,7 +2189,7 @@ test.describe("Collect Logs with data_collection", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Collect Logs with data_collection")).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
 
     // Close modal to avoid stale state in next test
     await appPage.keyboard.press("Escape");
@@ -2229,7 +2385,7 @@ test.describe("Deploy Calibration Result", () => {
     await expect(modal).toBeVisible({ timeout: 5000 });
 
     await expect(modal.getByText("Deploy Calibration Result", { exact: true })).toBeVisible();
-    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(26);
+    await expect(modal.getByText("Robot selection: Multiple robots")).toHaveCount(27);
 
     // Close modal to avoid stale state in next test
     await appPage.keyboard.press("Escape");

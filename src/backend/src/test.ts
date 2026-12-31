@@ -80,6 +80,22 @@ import {
   THRESHOLD_COMMAND_TIMEOUT_MS,
 } from "./tasks/real/setThresholdsTask.js";
 import { MockSetThresholdsTask } from "./tasks/mock/mockSetThresholdsTask.js";
+import {
+  ConfigureRobotNetworkTask,
+  parseRobotNetworkConfig,
+  buildConfigureNetworkScript,
+  parseConfigureNetworkOutput,
+  shellQuote,
+  WIFI_COMMAND_TIMEOUT_MS,
+  WIFI_CONNECTION_NAME,
+  WIFI_RESULT_IFACE_PREFIX,
+  WIFI_RESULT_IP_PREFIX,
+} from "./tasks/real/configureRobotNetworkTask.js";
+import {
+  MockConfigureRobotNetworkTask,
+  MOCK_WIFI_IP,
+  MOCK_WIFI_INTERFACE,
+} from "./tasks/mock/mockConfigureRobotNetworkTask.js";
 import { RobotPowerService } from "./services/robotPowerService.js";
 
 class InMemoryObjectStore {
@@ -8897,6 +8913,316 @@ describe("Set Thresholds - Flow Integration", () => {
       assert.ok(flow);
       assert.equal(flow.state, "COMPLETED");
       assert.equal(flow.taskStates["setThresholds"], "COMPLETED");
+    } finally {
+      testEngine.destroy();
+    }
+  });
+});
+
+describe("Configure Robot Network - ConfigureRobotNetworkTask", () => {
+  class TestableConfigureRobotNetworkTask extends ConfigureRobotNetworkTask {
+    public testGetSshCommand(params: ValueMap): string {
+      return this.getSshCommand(params);
+    }
+    public testBuildParams(params: ValueMap) {
+      return this.buildParams(params);
+    }
+    public testSanitizeCommandForLog(command: string): string {
+      return this.sanitizeCommandForLog(command);
+    }
+  }
+
+  const validParams: ValueMap = {
+    robotIp: "192.168.1.10",
+    robotPort: 22,
+    securityType: "wpa-psk",
+    ssid: "RobotOpsTestWiFi",
+    username: "",
+    password: "TestPassw0rd!",
+  };
+
+  function decodeCommand(command: string): string {
+    const match = /^sh -c 'echo ([A-Za-z0-9+/=]+) \| base64 -d \| sh'$/.exec(command);
+    assert.ok(match, `Unexpected configure command wrapper: ${command}`);
+    return Buffer.from(match[1], "base64").toString("utf-8");
+  }
+
+  it("TC-CRN-001: generated scripts support all four SSID security types", () => {
+    const pskScript = buildConfigureNetworkScript(
+      parseRobotNetworkConfig({ ...validParams, securityType: "wpa-psk" })
+    );
+    assert.ok(pskScript.includes("wifi-sec.key-mgmt wpa-psk"));
+    assert.ok(pskScript.includes(`wifi-sec.psk ${shellQuote("TestPassw0rd!")}`));
+    assert.ok(!pskScript.includes("802-1x."));
+
+    const saeScript = buildConfigureNetworkScript(
+      parseRobotNetworkConfig({
+        ...validParams,
+        securityType: "wpa3-sae",
+        password: "SaePassw0rd!",
+      })
+    );
+    assert.ok(saeScript.includes("wifi-sec.key-mgmt sae"));
+    assert.ok(saeScript.includes(`wifi-sec.psk ${shellQuote("SaePassw0rd!")}`));
+
+    const eapScript = buildConfigureNetworkScript(
+      parseRobotNetworkConfig({
+        ...validParams,
+        securityType: "wpa-eap",
+        username: "ops@example.com",
+        password: "EapPassw0rd!",
+      })
+    );
+    assert.ok(eapScript.includes("wifi-sec.key-mgmt wpa-eap"));
+    assert.ok(eapScript.includes("802-1x.eap peap"));
+    assert.ok(eapScript.includes(`802-1x.identity ${shellQuote("ops@example.com")}`));
+    assert.ok(eapScript.includes(`802-1x.password ${shellQuote("EapPassw0rd!")}`));
+    assert.ok(eapScript.includes("802-1x.phase2-auth mschapv2"));
+
+    const openScript = buildConfigureNetworkScript(
+      parseRobotNetworkConfig({
+        ...validParams,
+        securityType: "open",
+        username: "",
+        password: "",
+      })
+    );
+    assert.ok(!openScript.includes("wifi-sec."));
+    assert.ok(!openScript.includes("802-1x."));
+
+    for (const script of [pskScript, saeScript, eapScript, openScript]) {
+      assert.ok(script.includes("nmcli -t -f DEVICE,TYPE device"));
+      assert.ok(script.includes('nmcli device wifi rescan ifname "$IFACE"'));
+      assert.ok(script.includes("sleep 2"));
+      assert.ok(script.indexOf("nmcli device wifi rescan") < script.indexOf("nmcli connection add"));
+      assert.ok(script.includes(`nmcli connection delete id ${shellQuote(WIFI_CONNECTION_NAME)}`));
+      assert.ok(script.includes(`nmcli connection add type wifi con-name ${shellQuote(WIFI_CONNECTION_NAME)}`));
+      assert.ok(script.includes("nmcli -w 60 connection up"));
+      assert.ok(script.includes('ACTIVE_CONNECTION=$(nmcli -g GENERAL.CONNECTION device show "$IFACE"'));
+      assert.ok(script.includes('ACTIVE_SSID_RAW=$(nmcli -g 802-11-wireless.ssid connection show "$ACTIVE_CONNECTION"'));
+      assert.ok(script.includes(`[ "$ACTIVE_CONNECTION" != ${shellQuote(WIFI_CONNECTION_NAME)} ]`));
+      assert.ok(script.includes(`[ "$ACTIVE_SSID" != ${shellQuote(validParams.ssid as string)} ]`));
+      assert.ok(script.includes("Connected Wi-Fi SSID does not match the configured SSID."));
+      assert.ok(script.indexOf("ACTIVE_CONNECTION=") < script.indexOf("ip -4 -o addr show dev"));
+      assert.ok(script.includes("ip -4 -o addr show dev"));
+      assert.ok(script.includes(`${WIFI_RESULT_IFACE_PREFIX}$IFACE`));
+      assert.ok(script.includes(`${WIFI_RESULT_IP_PREFIX}$IP`));
+    }
+
+    const trickySsid = "Office 'WiFi' && $(whoami)";
+    const trickyPassword = "p@ss'word && $HOME";
+    const trickyScript = buildConfigureNetworkScript(
+      parseRobotNetworkConfig({
+        ...validParams,
+        ssid: trickySsid,
+        password: trickyPassword,
+      })
+    );
+    assert.ok(trickyScript.includes(shellQuote(trickySsid)));
+    assert.ok(trickyScript.includes(shellQuote(trickyPassword)));
+    assert.equal(shellQuote("a'b"), "'a'\\''b'");
+  });
+
+  it("TC-CRN-002: invalid parameters are rejected before connecting", () => {
+    const task = new TestableConfigureRobotNetworkTask();
+
+    assert.throws(
+      () => task.testGetSshCommand({ ...validParams, ssid: "" }),
+      /ssid is required/
+    );
+    assert.throws(
+      () => task.testGetSshCommand({ ...validParams, securityType: "wep" }),
+      /Unsupported securityType/
+    );
+    assert.throws(
+      () => task.testGetSshCommand({ ...validParams, password: "" }),
+      /password is required for wpa-psk/
+    );
+    assert.throws(
+      () =>
+        task.testGetSshCommand({
+          ...validParams,
+          securityType: "wpa3-sae",
+          password: "",
+        }),
+      /password is required for wpa3-sae/
+    );
+    assert.throws(
+      () =>
+        task.testGetSshCommand({
+          ...validParams,
+          securityType: "wpa-eap",
+          username: "",
+          password: "EapPassw0rd!",
+        }),
+      /username is required for wpa-eap/
+    );
+    assert.throws(
+      () =>
+        task.testGetSshCommand({
+          ...validParams,
+          securityType: "wpa-eap",
+          username: "ops@example.com",
+          password: "",
+        }),
+      /password is required for wpa-eap/
+    );
+
+    const openCommand = task.testGetSshCommand({
+      ...validParams,
+      securityType: "open",
+      username: "",
+      password: "",
+    });
+    assert.ok(decodeCommand(openCommand).includes("ssid 'RobotOpsTestWiFi'"));
+  });
+
+  it("TC-CRN-003: transport uses sudo, single retry, timeout, and redacts logs", () => {
+    const task = new TestableConfigureRobotNetworkTask();
+    const rawCommand = task.testGetSshCommand(validParams);
+    const params = task.testBuildParams(validParams);
+
+    assert.equal(params.sudo, true);
+    assert.equal(params.retryCount, 1);
+    assert.equal(params.commandTimeout, WIFI_COMMAND_TIMEOUT_MS);
+    assert.ok(params.sshCommand.includes("sudo -S -p '' sh -c"));
+    assert.ok(params.sshCommand.includes(rawCommand));
+    assert.ok(!params.sshCommand.includes("TestPassw0rd!"));
+    assert.ok(!rawCommand.includes("&&"));
+    assert.equal(
+      decodeCommand(rawCommand),
+      buildConfigureNetworkScript(parseRobotNetworkConfig(validParams))
+    );
+
+    const custom = task.testBuildParams({ ...validParams, commandTimeout: 45000 });
+    assert.equal(custom.commandTimeout, 45000);
+
+    const redacted = task.testSanitizeCommandForLog(params.sshCommand);
+    assert.equal(redacted, "sh -c '<configure-robot-network script redacted>'");
+    assert.ok(!redacted.includes("TestPassw0rd!"));
+  });
+
+  it("TC-CRN-004: command output markers are parsed and validated", () => {
+    const parsed = parseConfigureNetworkOutput(
+      [
+        "nmcli output",
+        `${WIFI_RESULT_IFACE_PREFIX}wlan0`,
+        `${WIFI_RESULT_IP_PREFIX}192.168.50.23`,
+      ].join("\n")
+    );
+    assert.deepEqual(parsed, {
+      wifiInterface: "wlan0",
+      wifiIp: "192.168.50.23",
+    });
+
+    assert.throws(
+      () => parseConfigureNetworkOutput("no markers here"),
+      /Unable to find the newly assigned/
+    );
+    assert.throws(
+      () => parseConfigureNetworkOutput(`${WIFI_RESULT_IP_PREFIX}999.1.1.1`),
+      /Unable to parse the newly assigned/
+    );
+  });
+
+  it("TC-CRN-005: MockConfigureRobotNetworkTask returns the new IP", async () => {
+    const task = new MockConfigureRobotNetworkTask();
+    const result = await task.exec(
+      {
+        ...validParams,
+        securityType: "open",
+        username: "",
+        password: "",
+      },
+      { flowId: "test-robot-network" }
+    );
+
+    assert.equal(result.done, true);
+    assert.equal(result.success, true);
+    assert.equal(result.wifiIp, MOCK_WIFI_IP);
+    assert.equal(result.wifiInterface, MOCK_WIFI_INTERFACE);
+    assert.equal(result.ssid, "RobotOpsTestWiFi");
+    assert.equal(result.securityType, "open");
+
+    await assert.rejects(
+      () =>
+        new MockConfigureRobotNetworkTask().exec(
+          { ...validParams, password: "" },
+          { flowId: "test-robot-network" }
+        ),
+      /password is required for wpa-psk/
+    );
+  });
+
+  it("TC-CRN-006: configure-robot-network DAG completes through the flow engine", async () => {
+    const registry = new ResolverRegistry();
+    registry.register(
+      "ConfigureRobotNetworkTask",
+      MockConfigureRobotNetworkTask as unknown as TaskResolverClass
+    );
+
+    const objStore = new InMemoryObjectStore() as unknown as import("./services/objectStore.js").ObjectStore;
+    const sse = new SpySseManager() as unknown as SseManager;
+    const testEngine = new TaskFlowEngine(objStore, sse, registry);
+
+    const configureDag: FlowSpec = {
+      tasks: {
+        configureNetwork: {
+          requires: [
+            "robotIp",
+            "robotPort",
+            "securityType",
+            "ssid",
+            "username",
+            "password",
+          ],
+          provides: ["network_configured", "wifi_ip"],
+          resolver: {
+            name: "ConfigureRobotNetworkTask",
+            params: {
+              robotIp: "robotIp",
+              robotPort: "robotPort",
+              securityType: "securityType",
+              ssid: "ssid",
+              username: "username",
+              password: "password",
+            },
+            results: {
+              done: "network_configured",
+              wifiIp: "wifi_ip",
+            },
+          },
+        },
+      },
+    };
+
+    try {
+      const summary = await testEngine.createFlow(
+        "internal",
+        configureDag,
+        {
+          robotIp: "192.168.1.10",
+          robotPort: 22,
+          securityType: "wpa-psk",
+          ssid: "RobotOpsTestWiFi",
+          username: "",
+          password: "TestPassw0rd!",
+        },
+        ["network_configured", "wifi_ip"]
+      );
+      await waitForFlowComplete(testEngine, summary.id, 15000);
+
+      const flow = testEngine.getFlow(summary.id);
+      assert.ok(flow);
+      assert.equal(flow.state, "COMPLETED");
+      assert.equal(flow.taskStates["configureNetwork"], "COMPLETED");
+      assert.equal(flow.results?.["wifi_ip"], MOCK_WIFI_IP);
+
+      const taskResult = flow.taskResults?.["configureNetwork"] as
+        | Record<string, unknown>
+        | undefined;
+      assert.ok(taskResult, "configureNetwork task result should exist");
+      assert.equal(taskResult.wifiIp, MOCK_WIFI_IP);
     } finally {
       testEngine.destroy();
     }

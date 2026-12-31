@@ -39,12 +39,13 @@ export interface RobotSelection {
 }
 
 export interface TaskParamDescriptor {
-  type: "artifact" | "text" | "number" | "select" | "checkbox" | "multiselect";
+  type: "artifact" | "text" | "number" | "password" | "select" | "checkbox" | "multiselect";
   label: string;
   required: boolean;
   description?: string;
   defaultValue?: string;
-  options?: string[];
+  options?: (string | { label: string; value: string })[];
+  visibleWhen?: { param: string; values: string[] };
 }
 
 export interface DagResolver {
@@ -310,6 +311,22 @@ input variables ──→ [collect (sudo data_collection.sh)] ──→ [downloa
 - `download` 节点将 `/mnt/sdcard/log.zip` 下载为 `{localTargetDir}/{Alias}_log.zip`，`timeout` 为 120000 ms
 - `cleanup` 节点仅在下载成功后以 sudo 删除 `/mnt/sdcard/log.zip`；下载失败时保留远端压缩包
 - `robotAlias` 由 `useTasks.createTask` 从机器人数据注入；文件名会清洗非法字符，Alias 缺失时回退为机器人 IP
+
+#### configure-robot-network（配置机器人网络）
+
+单步流程：
+
+```
+input variables ──→ [configureNetwork] ──→ network_configured + wifi_ip
+```
+
+- 解析器：`ConfigureRobotNetworkTask`
+- 机器人选择：多机器人（每台机器人创建一个独立 flow）
+- 输入依赖：`robotIp`, `robotPort`, `securityType`, `ssid`, `username`, `password`（`username`/`password` 在隐藏时以空字符串提交）
+- 预期结果：`network_configured`, `wifi_ip`
+- 参数：`securityType`（select：`wpa-psk` / `wpa3-sae` / `wpa-eap` / `open`，选项为 `{ label, value }`）、`ssid`（text）、`username`（text，仅 `wpa-eap` 可见且必填）、`password`（password，`wpa-psk` / `wpa3-sae` / `wpa-eap` 可见且必填）
+- 条件字段通过 `TaskParamDescriptor.visibleWhen = { param: "securityType", values: [...] }` 声明，Create Task 模态框据此渲染与校验
+- `resolver.results` 映射 `{ done: "network_configured", wifiIp: "wifi_ip" }`，`provides` 包含两者；Tasks 列表通过 `taskResults.configureNetwork.wifiIp` 回显可复制的新 IP
 
 ---
 

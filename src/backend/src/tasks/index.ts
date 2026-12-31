@@ -181,3 +181,23 @@ export {
 } from "./real/setThresholdsTask.js";
 export type { ChargingThresholds } from "./real/setThresholdsTask.js";
 export { MockSetThresholdsTask } from "./mock/mockSetThresholdsTask.js";
+export {
+  ConfigureRobotNetworkTask,
+  ROBOT_NETWORK_SECURITY_TYPES,
+  WIFI_CONNECTION_NAME,
+  WIFI_CONNECT_WAIT_SECONDS,
+  WIFI_IP_POLL_ATTEMPTS,
+  WIFI_COMMAND_TIMEOUT_MS,
+  WIFI_RESULT_IFACE_PREFIX,
+  WIFI_RESULT_IP_PREFIX,
+  parseRobotNetworkConfig,
+  buildConfigureNetworkScript,
+  buildConfigureNetworkCommand,
+  parseConfigureNetworkOutput,
+} from "./real/configureRobotNetworkTask.js";
+export type {
+  RobotNetworkConfig,
+  RobotNetworkSecurityType,
+  RobotNetworkCommandOutput,
+} from "./real/configureRobotNetworkTask.js";
+export { MockConfigureRobotNetworkTask, MOCK_WIFI_IP, MOCK_WIFI_INTERFACE } from "./mock/mockConfigureRobotNetworkTask.js";

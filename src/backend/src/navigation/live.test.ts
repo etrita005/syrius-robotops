@@ -410,7 +410,13 @@ async function sshFixture(t: TestContext, targets: Map<number, number>) {
   const server = new ssh2.Server({ hostKeys: [key] }, (client) => {
     client.on('error', (error) => {
       const code = (error as NodeJS.ErrnoException).code;
-      if (error.message !== 'KEY_EXCHANGE_FAILED' && code !== 'EPIPE' && code !== 'ECONNRESET') throw error;
+      if (
+        error.message !== 'KEY_EXCHANGE_FAILED' &&
+        code !== 'EPIPE' &&
+        code !== 'ECONNRESET' &&
+        code !== 'ECONNABORTED'
+      )
+        throw error;
     });
     client.on('authentication', (ctx) => (ctx.method === 'password' ? ctx.accept() : ctx.reject()));
     client.on('tcpip', (accept, reject, info) => {

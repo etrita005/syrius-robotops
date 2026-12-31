@@ -2146,3 +2146,54 @@ Same as `SshCommandTask`.
 - Wrapped in `sh -c '...'` with `;` separators because `SshCommandTask`'s sudo wrapping splits on `&&`
 - `retryCount` is forced to `1` because the script is long-running and writes remote state
 - Mock variant (`MockDataCollectionTask`) logs, sleeps ~2 s, and returns a successful SSH-style result without connecting to a robot
+
+---
+
+## 66. ConfigureRobotNetworkTask
+
+### Overview
+
+Configures a Linux robot to connect to a specified Wi-Fi SSID through NetworkManager (`nmcli`) and reads back the newly assigned IPv4 address. Runs over the existing SSH connection (typically wired, so the session survives the Wi-Fi switch). Backs the `configure-robot-network` task type.
+
+### Input Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `securityType` | `string` | (required) | One of `wpa-psk`, `wpa3-sae`, `wpa-eap`, `open` |
+| `ssid` | `string` | (required) | Target SSID (non-empty) |
+| `username` | `string` | conditional | Required only for `wpa-eap` |
+| `password` | `string` | conditional | Required for `wpa-psk`, `wpa3-sae`, `wpa-eap`; ignored for `open` |
+
+Inherits all from `SshCommandTask`. `buildParams` forces `sudo = true`, `retryCount = 1`, and `commandTimeout` defaults to `120000` ms (explicit values are honored).
+
+### Output Parameters
+
+Same as `SshCommandTask`, plus:
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `wifiIp` | `string` | Newly assigned IPv4 address on the Wi-Fi interface |
+| `wifiInterface` | `string` | Detected Wi-Fi interface name (e.g. `wlan0`) |
+| `ssid` | `string` | SSID that was configured |
+| `securityType` | `string` | Security type that was used |
+
+### Notes
+
+- Constants: `WIFI_CONNECTION_NAME = "robotops-wifi"`, `WIFI_CONNECT_WAIT_SECONDS = 60`, `WIFI_IP_POLL_ATTEMPTS = 15`, `WIFI_COMMAND_TIMEOUT_MS = 120000`, result markers `ROBOTOPS_WIFI_IFACE=` / `ROBOTOPS_WIFI_IP=`.
+- Validation runs in `parseRobotNetworkConfig` before any SSH connection is attempted. Invalid security types, empty SSID, missing password for `wpa-psk`/`wpa3-sae`, or missing username/password for `wpa-eap` throw immediately; `open` requires only `ssid`.
+- Command assembly: `buildConfigureNetworkScript(config)` generates a POSIX shell script with every user value shell-quoted; the script is base64-encoded and wrapped as `sh -c 'echo <base64> | base64 -d | sh'`, which contains no `&&`, no plaintext credentials, and no shell metacharacters. `SshCommandTask`'s sudo wrapper executes this single command as root.
+- Script behaviour:
+  1. Find the first `wifi` device via `nmcli -t -f DEVICE,TYPE device`.
+  2. Enable Wi-Fi radio, trigger a fresh scan (`nmcli device wifi rescan ifname <iface>`, ignoring rescan throttling errors and waiting 2 seconds), then delete any previous `robotops-wifi` connection profile.
+  3. Create the profile (`nmcli connection add type wifi con-name robotops-wifi ifname <iface> ssid <ssid>`) and apply security settings:
+     - `wpa-psk`: `wifi-sec.key-mgmt wpa-psk` + `wifi-sec.psk`
+     - `wpa3-sae`: `wifi-sec.key-mgmt sae` + `wifi-sec.psk`
+     - `wpa-eap`: `wifi-sec.key-mgmt wpa-eap` + `802-1x.eap peap` + `802-1x.identity` + `802-1x.password` + `802-1x.phase2-auth mschapv2`
+     - `open`: no security properties
+  4. Connect with `nmcli -w 60 connection up robotops-wifi`.
+  5. Verify the active connection is `robotops-wifi` and its SSID (`802-11-wireless.ssid` of the active connection, unescaped from nmcli terse output) exactly matches the task `ssid`; exit non-zero on mismatch.
+  6. Poll the interface for a global IPv4 address (`ip -4 -o addr show dev <iface> scope global`, falling back to `nmcli -g IP4.ADDRESS`) up to 15 seconds; print markers or exit non-zero.
+- `onExec` calls the base `SshCommandTask` execution, then `parseConfigureNetworkOutput(stdout)` extracts `wifiInterface` and validates `wifiIp` as IPv4; missing/invalid output throws. Secrets are never included in the returned result or logs.
+- SSH command logging: `SshCommandTask` calls the overridable hook `sanitizeCommandForLog(command)` before logging failed commands; `ConfigureRobotNetworkTask` overrides it to return a redacted placeholder so even the base64 payload is not written to logs.
+- Batch DAG: the `configure-robot-network` task type fans out one flow per selected robot. Its single `configureNetwork` node maps `robotIp`, `robotPort`, `securityType`, `ssid`, `username`, `password` from flow input and exposes `network_configured` and `wifi_ip`.
+- Mock variant (`MockConfigureRobotNetworkTask`) validates parameters, logs only non-sensitive fields, sleeps ~1 s, and returns `wifiIp: "192.168.1.50"`, `wifiInterface: "wlan0"`, plus the echoed `ssid`/`securityType`.
