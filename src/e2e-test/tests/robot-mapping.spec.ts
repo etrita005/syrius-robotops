@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import {
   addRobotViaAPI,
   clickSidebarTab,
@@ -10,6 +10,7 @@ import {
   openSolutionInWorkspace,
   test,
 } from "../fixtures/test-fixture.js";
+import { test as navigationTest } from "../fixtures/navigation.js";
 import { captureVisualizationSockets, type MockConnection } from "../fixtures/visualization-sockets.js";
 
 const tunneled = "192.0.2.62";
@@ -87,6 +88,47 @@ async function inject(page: Page, socket: MockConnection) {
   });
   send(topics[4], { poses: [] });
   send(topics[4], { poses: [{ x: 1, y: 2, z: 0.8, qx: 0, qy: 0, qz: 1, qw: 1 }] });
+}
+
+async function mockMapping(request: APIRequestContext, robot: string) {
+  const base = robot + "/mapping";
+  const status = async () => (await request.get(base + "/status")).json();
+  expect((await status()).mock).toBe(true);
+  const inspect = async () => {
+    const response = await request.post(base + "/inspect");
+    expect(response.status()).toBe(202);
+    return response.json();
+  };
+  const run = async (
+    action: "prepare" | "start" | "stop" | "download" | "restore",
+    during?: () => Promise<unknown>,
+  ) => {
+    const { modeId, runId, revision } = await status();
+    const response = await request.post(base + "/operations", {
+      data: {
+        requestId: randomUUID(),
+        action,
+        expectedRevision: revision,
+        modeId,
+        runId,
+        confirmed: true,
+        overwrite: true,
+      },
+    });
+    expect(response.status()).toBe(202);
+    const { operationId, snapshot } = await response.json();
+    if (during) {
+      expect(snapshot.operation.finished).toBeUndefined();
+      await during();
+    }
+    await expect.poll(async () => (await status()).operation?.finished).toBeTruthy();
+    const result = await status();
+    expect(result.operation.id).toBe(operationId);
+    expect(result.operation.error).toBeUndefined();
+    expect(result.error).toBeUndefined();
+    return result;
+  };
+  return { status, inspect, run };
 }
 
 test.describe("Robot mapping", () => {
@@ -178,6 +220,7 @@ test.describe("Robot mapping", () => {
       { times: 1 },
     );
     await button(p, "Prepare mapping").click();
+    await expect(dialog(p)).toContainText("Other tasks remain available during mapping");
     await expect(dialog(p)).toContainText("release old localization sessions over gRPC");
     await expect(dialog(p)).toContainText("Services restart only if recovery is needed");
     await expect(dialog(p)).not.toContainText("Picasso will restart");
@@ -266,6 +309,90 @@ test.describe("Robot mapping", () => {
     await expect(p.getByText("VRS active")).toBeVisible();
   });
 
+  test("TC-E2E-RM-011: rotate the live canvas without panning or placing points", async ({ appPage: p }) => {
+    const { socket, sockets } = await open(p);
+    await begin(p);
+    await inject(p, await nextStream(sockets, socket));
+    const canvas = p.getByLabel("Mapping canvas");
+    await expect(p.getByText("Global map", { exact: false })).toContainText(/\d+\.\d s/);
+    const box = (await canvas.boundingBox())!;
+    const x = Math.round(box.x + box.width / 2);
+    const y = Math.round(box.y + box.height / 2);
+    const scale = 0.87 * Math.min(box.width / 10, box.height / 6);
+    const drag = async (button: "left" | "right", dx: number, dy: number) => {
+      await p.mouse.move(x, y);
+      await p.mouse.down({ button });
+      await p.mouse.move(x + dx, y + dy, { steps: 4 });
+      await p.mouse.up({ button });
+    };
+    const axis = (vertical: boolean) =>
+      canvas.evaluate((element, vertical) => {
+        const c = element as HTMLCanvasElement;
+        const x = c.width - (vertical ? 48 : 32) * devicePixelRatio;
+        const y = c.height - (vertical ? 32 : 48) * devicePixelRatio;
+        return Array.from(c.getContext("2d")!.getImageData(x, y, 1, 1).data.slice(0, 3));
+      }, vertical);
+    const red = [255, 131, 137];
+    expect(
+      await canvas.evaluate((c) =>
+        c.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+          }),
+        ),
+      ),
+    ).toBe(false);
+    await button(p, "Follow").click();
+    await drag("right", 157, 55);
+    await expect.poll(() => axis(true)).toEqual(red);
+    await expect(button(p, "Follow")).toHaveAttribute("aria-pressed", "true");
+    await button(p, "Fit").click();
+    await expect.poll(() => axis(false)).toEqual(red);
+
+    await button(p, "Measure").click();
+    await p.mouse.click(x, y, { button: "right" });
+    await drag("right", 157, -60);
+    await expect(p.getByText("Select two points", { exact: false })).toBeVisible();
+    await p.mouse.click(x, y);
+    await p.mouse.click(x + 100, y);
+    const measured = p.getByText(
+      `${(100 / scale).toFixed(2)} m · ΔX 0.00 m · ΔY ${(100 / scale).toFixed(2)} m`,
+    );
+    await expect(measured).toBeVisible();
+    const download = p.waitForEvent("download");
+    await button(p, "Save screenshot").click();
+    const png = await readFile(await (await download).path());
+    const savedAxis = await p.evaluate(
+      async (url) => {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.drawImage(img, 48 * devicePixelRatio - img.width, 32 * devicePixelRatio - img.height);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3));
+      },
+      "data:image/png;base64," + png.toString("base64"),
+    );
+    expect(savedAxis).toEqual(red);
+    await p.keyboard.down("Shift");
+    await drag("left", -157, 0);
+    await p.keyboard.up("Shift");
+    await expect.poll(() => axis(false)).toEqual(red);
+    await expect(measured).toBeVisible();
+    await canvas.press("Escape");
+    await drag("right", 157, 25);
+    await p.mouse.click(x + scale, y, { button: "right" });
+    await expect(p.getByText("Marker pose", { exact: true })).toHaveCount(0);
+    await drag("left", -45, 20);
+    await p.mouse.click(x + scale - 45, y + 20);
+    await expect(p.getByText("Marker pose", { exact: true })).toBeVisible();
+    await button(p, "Reset orientation").click();
+    await expect.poll(() => axis(false)).toEqual(red);
+    await expect(button(p, "End mapping")).toBeEnabled();
+  });
+
   test("TC-E2E-RM-003: protect previous results and resume the second run", async ({ appPage: p }) => {
     const { socket: initial, sockets } = await open(p);
     await begin(p);
@@ -295,9 +422,9 @@ test.describe("Robot mapping", () => {
     const api = `/api/solutions/${solutionId}/robots/${id}`;
     const mode = await (await p.request.get(api + "/mapping/status")).json();
     expect(mode.mock).toBe(true);
-    expect((await p.request.post(api + "/power", { data: { action: "reboot" } })).status()).toBe(409);
-    expect((await p.request.put(api, { data: { port: 10053 } })).status()).toBe(409);
+    expect((await p.request.post(api + "/power", { data: { action: "reboot" } })).status()).toBe(200);
     await button(p, "Back to Robots").click();
+    await expect(dialog(p)).toContainText("Other tasks remain available");
     await dialog(p).getByRole("button", { name: "Cancel" }).click();
     await expect(button(p, "End mapping")).toBeEnabled();
     await expect(p.getByText("VRS stopped")).toBeVisible();
@@ -319,6 +446,154 @@ test.describe("Robot mapping", () => {
     await confirm(p, "End mapping");
     await confirm(p, "Exit & restore services");
     await expect(button(p, "Prepare mapping")).toBeEnabled();
+  });
+
+  test("TC-E2E-RM-012: same-robot tasks and retries remain independent through export", async ({
+    request,
+  }, info) => {
+    const robot = `/api/solutions/${solutionId}/robots/${id}`;
+    const mapping = await mockMapping(request, robot);
+    const flows: string[] = [];
+    const download = async () => {
+      const data = {
+        type: "user",
+        input: { robotIp: host, robotPort: 22, localTargetDir: info.outputDir },
+        dag: {
+          tasks: {
+            download: {
+              requires: ["robotIp", "robotPort", "localTargetDir"],
+              resolver: {
+                name: "SshFileDownloadTask",
+                params: {
+                  robotIp: "robotIp",
+                  robotPort: "robotPort",
+                  localTargetDir: "localTargetDir",
+                  remoteFilePath: { value: "/opt/cosmos/map/preview/sketch.zip" },
+                },
+              },
+              provides: ["download_result"],
+            },
+          },
+        },
+      };
+      const response = await request.post("/api/flows", { data });
+      expect(response.status()).toBe(201);
+      const url = "/api/flows/" + (await response.json()).id;
+      flows.push(url);
+      return url;
+    };
+    try {
+      const existing = await download();
+      const state = async () => (await (await request.get(existing)).json()).state;
+      expect(await state()).toBe("RUNNING");
+      expect((await mapping.inspect()).allowedActions).toContain("prepare");
+      const ready = await mapping.run("prepare");
+      expect(ready.phase).toBe("Ready");
+      await download();
+      expect((await mapping.run("start")).phase).toBe("Mapping");
+      await download();
+      expect((await mapping.run("stop", download)).phase).toBe("Results");
+      await download();
+      const saved = await mapping.run("download");
+      expect(saved.services.vrs).toBe("inactive");
+      expect(saved.modeId).toBe(ready.modeId);
+      await download();
+      await expect.poll(state).toBe("COMPLETED");
+      expect((await request.post(existing + "/retry")).status()).toBe(201);
+      expect(await state()).toBe("RUNNING");
+      expect((await mapping.run("restore")).services.vrs).toBe("active");
+    } finally {
+      await Promise.all(flows.map((url) => request.delete(url)));
+    }
+  });
+
+  test("TC-E2E-RM-013: editing or removing a target never transfers its mapping session", async ({
+    request,
+  }) => {
+    const solution = "/api/solutions/" + solutionId;
+    const robot = solution + "/robots/" + id;
+    const mapping = await mockMapping(request, robot);
+    await mapping.inspect();
+    const ready = await mapping.run("prepare");
+    expect((await request.put(robot, { data: { alias: "Renamed" } })).ok()).toBe(true);
+    expect((await mapping.status()).modeId).toBe(ready.modeId);
+    expect((await request.put(robot, { data: { port: 10053 } })).ok()).toBe(true);
+    const next = await mapping.inspect();
+    expect(next.phase).toBe("Idle");
+    expect(next.modeId).toBeUndefined();
+    expect(next.revision).toBeGreaterThan(ready.revision);
+    expect(next.allowedActions).toEqual(["prepare"]);
+    await mapping.run("prepare");
+    expect((await request.delete(robot)).ok()).toBe(true);
+    const other = await mockMapping(request, solution + "/robots/" + tunnelId);
+    await other.inspect();
+    await other.run("prepare");
+    expect((await request.delete(solution)).ok()).toBe(true);
+  });
+
+  test("TC-E2E-RM-016: an address change without SSE dismisses the old confirmation and monitor", async ({
+    appPage: p,
+  }) => {
+    await p.route("**/api/sse", (route) => route.abort());
+    await p.reload({ waitUntil: "domcontentloaded" });
+    const { socket } = await open(p);
+    const robot = `/api/solutions/${solutionId}/robots/${id}`;
+    const mapping = await mockMapping(p.request, robot);
+    await expect(button(p, "Prepare mapping")).toBeEnabled();
+    await button(p, "Prepare mapping").click();
+    await expect(dialog(p)).toBeVisible();
+    const changed = await p.request.put(robot, { data: { address: "192.0.2.200:10053" } });
+    expect(changed.ok()).toBe(true);
+    const next = await mapping.inspect();
+    expect(next.endpoint).toEqual({ address: "192.0.2.200", port: 10053 });
+    await expect(p.getByRole("alert")).toContainText("Reopen mapping");
+    await expect(dialog(p)).toHaveCount(0);
+    await expect.poll(() => socket.closed).toBe(true);
+    expect((await mapping.status()).operation).toBeUndefined();
+  });
+
+  test("TC-E2E-RM-017: deletion cannot give a re-added robot control of an unconfirmed run", async ({
+    appPage: p,
+    apiURL,
+  }) => {
+    await p.route("**/api/sse", (route) => route.abort());
+    await p.reload({ waitUntil: "domcontentloaded" });
+    const { sockets } = await open(p);
+    const robots = `/api/solutions/${solutionId}/robots/`;
+    await mockMapping(p.request, robots + id);
+    await begin(p);
+    await button(p, "End mapping").click();
+    await expect(dialog(p)).toBeVisible();
+    expect((await p.request.delete(robots + id)).ok()).toBe(true);
+    await expect(p.getByRole("alert")).toContainText("Reopen mapping");
+    await expect(dialog(p)).toHaveCount(0);
+    await expect.poll(() => sockets.every((socket) => socket.closed)).toBe(true);
+    const added = await addRobotViaAPI(apiURL, solutionId, host, "Re-added");
+    const next = await mockMapping(p.request, robots + added.id);
+    const view = await next.inspect();
+    expect(view.observingExternal).toBe(true);
+    expect(view.allowedActions).toEqual([]);
+    expect(view.modeId).toBeUndefined();
+    expect(view.runId).toBeUndefined();
+    expect(view.services.original).toBeUndefined();
+  });
+
+  test("TC-E2E-RM-015: an outstanding power request only blocks a duplicate power action", async ({
+    request,
+  }) => {
+    const robot = `/api/solutions/${solutionId}/robots/${id}`;
+    const mapping = await mockMapping(request, robot);
+    const power = ["shutdown", "reboot"].map((action) =>
+      request.post(robot + "/power", { data: { action } }),
+    );
+    const duplicate = await Promise.race(power);
+    expect(duplicate.status()).toBe(409);
+    expect((await duplicate.json()).error).toBe("POWER_BUSY");
+    expect((await mapping.inspect()).allowedActions).toContain("prepare");
+    expect((await mapping.run("prepare")).phase).toBe("Ready");
+    const responses = await Promise.all(power);
+    expect(responses.map((response) => response.status()).sort()).toEqual([200, 409]);
+    await mapping.run("restore");
   });
 
   test("TC-E2E-RM-004: prepare error, disconnected monitor and lost stop response", async ({
@@ -647,3 +922,28 @@ test.describe("Robot mapping", () => {
     await confirm(p, "Exit & restore services");
   });
 });
+
+navigationTest(
+  "TC-E2E-RM-014: independent navigation and carrier controls in the simulator",
+  async ({ nav, page, request }) => {
+    await nav.open();
+    const mapping = await mockMapping(request, nav.root + "/robots/" + nav.robot);
+    await mapping.inspect();
+    await mapping.run("prepare");
+    const panel = page.getByTestId("site-objects");
+    await panel.getByText("Carriers & facilities").click();
+    await panel.locator(".object-rows button").filter({ hasText: "bbc" }).click();
+    await panel.getByText("Set carrier", { exact: true }).click();
+    await expect(panel).toContainText("Set bbc · accepted");
+    await panel.getByText("Clear carrier", { exact: true }).click();
+    await expect(panel).toContainText("Clear carrier · accepted");
+    await nav.id("toggle").click();
+    await nav.run();
+    expect((await mapping.run("restore")).services.vrs).toBe("active");
+    expect((await mapping.run("prepare")).phase).toBe("Ready");
+    expect((await nav.status()).state).toBe("Running");
+    await nav.id("stage-stop").click();
+    await expect.poll(async () => (await nav.status()).state).toBe("Stopped");
+    await mapping.run("restore");
+  },
+);

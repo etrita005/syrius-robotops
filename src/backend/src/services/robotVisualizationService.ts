@@ -116,6 +116,18 @@ export class RobotVisualizationService {
       throw new VisualizationSshFailedError(tunnel.error ?? "Failed to establish SSH tunnel.");
     }
 
+    try {
+      const current = await this.robotService.get(solutionId, robotId);
+      if (current.address !== info.address || current.port !== info.port ||
+        this.closedPages.has(this.pageKey(solutionId, robotId, pageInstanceId)) ||
+        this.tunnelManager.getSnapshot(tunnel.id)?.state !== "READY") {
+        throw new VisualizationSessionNotFoundError();
+      }
+    } catch (error) {
+      await this.tunnelManager.closeSession(tunnel.id, "robot-changed");
+      throw error;
+    }
+
     const webSocketUrl = `ws://${tunnel.localHost}:${tunnel.localPort}`;
     this.onPageOpen?.({ solutionId, robotId }, pageInstanceId, robot, webSocketUrl);
     return {

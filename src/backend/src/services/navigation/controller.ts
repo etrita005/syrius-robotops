@@ -189,10 +189,6 @@ export class NavigationController {
     this.unsubscribe = device.subscribe((event) => this.event(event));
   }
 
-  get blocksMapping() {
-    return this.active || this.writing || !!this.candidate || this.state === 'Stopping' || this.state === 'Unconfirmed' || this.write?.state === 'unknown';
-  }
-
   private get active() {
     return ['Running', 'Starting', 'Retrying', 'ApplyingCarrier'].includes(this.state);
   }

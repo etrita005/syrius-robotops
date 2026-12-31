@@ -1,15 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { packageStagingDir, targets } from "./release-targets.js";
+import { packageStagingDir } from "./release-targets.js";
+import { clearPackageOutputs } from "./release.js";
 
 const mode = process.env.PACKAGE_COMPRESS ?? "auto";
 if (!["auto", "on", "off"].includes(mode)) throw new Error("Expected PACKAGE_COMPRESS=auto, on or off.");
 
 async function build(compressed: boolean) {
   // A missing target must never be filled by a previous build.
-  for (const { raw } of targets) await rm(join(packageStagingDir, raw), { force: true });
+  await clearPackageOutputs(packageStagingDir);
   const cli = fileURLToPath(new URL("../node_modules/@yao-pkg/pkg/lib-es5/bin.js", import.meta.url));
   // Compress the payload before pkg writes offsets and signs the Mach-O executables.
   execFileSync(

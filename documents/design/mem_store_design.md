@@ -310,7 +310,7 @@ class MemStore {
 
   getCacheMeta(key: string): { config: CacheConfig; payload?: CacheValuePayload; properties: Readonly<Record<string, unknown>> } | undefined
 
-  updateCache(key: string, value: unknown): void
+  updateCache(key: string, value: unknown, generation?: string): boolean
 
   deleteCache(key: string): void
 
@@ -369,7 +369,7 @@ warningDelay = expireAt - now - preExpireWarningMs
 2. 加入 refreshing Set
 3. 构建 CacheEntry
 4. 调用 `handler.onUpdate(entry)`
-5. handler 负责异步获取数据并调用 `updateCache(key, value)` 写回
+5. handler 负责异步获取数据并调用 `updateCache(key, value, generation?)` 写回。机器人基本信息和软件信息使用各自的 `context.generation`。提供该标识时，目标已删除或缓存实例已变更则直接返回 `false`，不触发更新事件。正常写入返回 `true`。
 6. `updateCache` 更新值、重置 TTL、重新设置定时任务
 7. `updateCache` 调用 `handler.onValueChanged(entry)`，由 handler 实现 SSE 广播
 

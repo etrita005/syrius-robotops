@@ -9,10 +9,8 @@ export class UpdateRobotSoftwareInfoTask extends BaseTask {
     const softwareInfo = params.softwareInfo as RobotSoftwareInfo;
     const memStore = context?.memStore as MemStore | undefined;
 
-    if (cacheKey && softwareInfo && memStore) {
-      memStore.updateCache(cacheKey, softwareInfo);
-    }
-
-    return { success: true, updated: true };
+    const generation = params.cacheGeneration as string | undefined;
+    const updated = Boolean(cacheKey && softwareInfo && memStore?.updateCache(cacheKey, softwareInfo, generation));
+    return { success: true, updated };
   }
 }

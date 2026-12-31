@@ -162,8 +162,6 @@ export class SolutionService {
     return updated;
   }
 
-  guardRemoval?: (solutionId: string) => void;
-
   async remove(id: string): Promise<void> {
     validateSolutionId(id);
     const exists = await this.obs.exists(`v1/solutions/${id}/meta`);
@@ -171,7 +169,6 @@ export class SolutionService {
       throw new SolutionNotFoundError(id);
     }
 
-    this.guardRemoval?.(id);
     await this.obs.deletePath(`v1/solutions/${id}`);
     this.openedSolutions.delete(id);
     for (const cb of this.onSolutionRemoveCallbacks) {

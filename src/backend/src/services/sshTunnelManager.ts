@@ -49,7 +49,7 @@ export interface TunnelManager {
   heartbeat(sessionId: string, solutionId: string, robotId: string, pageInstanceId: string): TunnelSessionSnapshot;
   closeSession(sessionId: string, reason: string): Promise<void>;
   closePage(solutionId: string, robotId: string, pageInstanceId: string): Promise<void>;
-  closeSolution(solutionId: string, reason: string): Promise<void>;
+  closeSolution(solutionId: string, reason: string, robotId?: string): Promise<void>;
   closeAll(reason: string): Promise<void>;
   getSnapshot(sessionId: string): TunnelSessionSnapshot | undefined;
 }
@@ -219,9 +219,9 @@ export class SshTunnelManager implements TunnelManager {
     }
   }
 
-  async closeSolution(solutionId: string, reason: string): Promise<void> {
+  async closeSolution(solutionId: string, reason: string, robotId?: string): Promise<void> {
     const ids = [...this.sessions.values()]
-      .filter((session) => session.solutionId === solutionId)
+      .filter((session) => session.solutionId === solutionId && (!robotId || session.robotId === robotId))
       .map((session) => session.id);
     await Promise.all(ids.map((id) => this.closeSession(id, reason)));
   }

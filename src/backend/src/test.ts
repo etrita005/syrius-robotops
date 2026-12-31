@@ -4692,6 +4692,52 @@ describe("RobotService - MemStore & TaskFlow Integration", () => {
     cleanup({ robotService, engine });
   });
 
+  it("TC-RM-BE-067: late refreshes cannot write the old robot's identity or versions after a change", async (t) => {
+    const services = createIntegrationServices();
+    const { solutionService, robotService, engine } = services;
+    t.after(() => cleanup(services));
+    const submitted: FlowSpec[] = [];
+    engine.createFlow = async (_type, dag) => {
+      submitted.push(dag);
+      return {} as FlowSummary;
+    };
+    const solution = await solutionService.create({ name: "Endpoint refresh" });
+    const robot = await robotService.create(solution.id, { address: "192.0.2.11:10053" });
+    await sleep(0);
+    assert.ok(submitted.length);
+    const key = buildRobotInfoKey(solution.id, robot.id);
+    const { memStore } = robotService;
+    const original = memStore.getCacheDetail(key)!.context;
+    await robotService.update(solution.id, robot.id, { address: "192.0.2.11:10053", alias: "Alias" });
+    assert.equal(memStore.getCacheDetail(key)!.context, original);
+    await robotService.update(solution.id, robot.id, { address: "192.0.2.12:10053" });
+    await sleep(0);
+    const apply = async (dag: FlowSpec, expected: boolean) => {
+      const tasks = dag.tasks as Record<string, { resolver: { params: Record<string, { value: string }> } }>;
+      for (const [code, task] of [
+        ["updateInfo", new UpdateRobotBasicInfoTask()],
+        ["updateSoftwareInfo", new UpdateRobotSoftwareInfoTask()],
+      ] as const) {
+        const { cacheKey, cacheGeneration } = tasks[code].resolver.params;
+        assert.ok(cacheGeneration.value);
+        const result = await task.exec({
+          cacheKey: cacheKey.value, cacheGeneration: cacheGeneration.value,
+          robotInfo: { thingsId: expected ? "current" : "old" },
+          softwareInfo: { movebaseVersion: expected ? "current" : "old" },
+        }, { memStore });
+        assert.equal(result.updated, expected);
+      }
+    };
+    const current = submitted.at(-1)!;
+    await apply(current, true);
+    await apply(submitted[0], false);
+    assert.deepEqual(memStore.getCache(key), { thingsId: "current" });
+    assert.deepEqual(memStore.getCache(key + "/sw"), { movebaseVersion: "current" });
+    await robotService.remove(solution.id, robot.id);
+    await apply(current, false);
+    assert.equal(memStore.getCacheMeta(key), undefined);
+  });
+
   it("TC-INT-009: SSE broadcast should fire when memStore cache is updated by task flow", { timeout: 20000 }, async () => {
     const { solutionService, robotService, engine, sse } = createIntegrationServices();
     const solution = await solutionService.create({ name: "Integration Test" });

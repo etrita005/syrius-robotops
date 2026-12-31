@@ -34,11 +34,14 @@ export function MapBoard({
   const [cursor, move] = useState<Point>();
   const [marker, select] = useState<MapMarkerPose>();
   const [, update] = useState(0);
-  const drag = useRef<{ x: number; y: number; moved: boolean }>();
+  const drag = useRef<{ id: number; x: number; y: number; rotate: boolean; moved: boolean }>();
   const followBefore = useRef(false);
   const paint = () => {
     if (ref.current) draw(ref.current, s, o, measure ? cursor : undefined);
   };
+  function cancelDrag({ pointerId }: { pointerId: number }) {
+    if (drag.current?.id === pointerId) drag.current = undefined;
+  }
   useEffect(paint, [now, o, cursor, measure]);
   useEffect(() => {
     const observer = new ResizeObserver(paint);
@@ -151,6 +154,7 @@ export function MapBoard({
         </button>
         <button
           aria-label="Rotate clockwise"
+          title="Rotate 45° clockwise. Right-drag or Shift + drag on the map to rotate freely."
           onClick={() => {
             s.view.angle += Math.PI / 4;
             paint();
@@ -179,6 +183,8 @@ export function MapBoard({
         <canvas
           ref={ref}
           aria-label="Mapping canvas"
+          aria-description="Drag to pan. Right-drag or Shift + drag horizontally to rotate."
+          onContextMenu={(e) => e.preventDefault()}
           tabIndex={0}
           onKeyDown={(e) => {
             if (!measure) return;
@@ -205,28 +211,45 @@ export function MapBoard({
           style={{ cursor: measure ? "crosshair" : "grab" }}
           onWheel={(e) => zoom(e.deltaY > 0 ? 0.86 : 1.16, { x: e.clientX, y: e.clientY })}
           onPointerDown={(e) => {
+            if (drag.current || (e.button !== 0 && e.button !== 2)) return;
             e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = { x: e.clientX, y: e.clientY, moved: false };
+            drag.current = {
+              id: e.pointerId,
+              x: e.clientX,
+              y: e.clientY,
+              rotate: e.button === 2 || e.shiftKey,
+              moved: false,
+            };
           }}
           onPointerMove={(e) => {
-            const at = pick(e.currentTarget, s, e.clientX, e.clientY);
             const prev = drag.current;
-            if (prev && (prev.moved || Math.hypot(prev.x - e.clientX, prev.y - e.clientY) > 3)) {
-              const origin = pick(e.currentTarget, s, prev.x, prev.y);
-              s.follow = false;
-              s.view.x += origin.x - at.x;
-              s.view.y += origin.y - at.y;
-              drag.current = { x: e.clientX, y: e.clientY, moved: true };
+            if (prev && prev.id !== e.pointerId) return;
+            if (prev) {
+              const dx = e.clientX - prev.x;
+              const dy = e.clientY - prev.y;
+              if (prev.rotate) {
+                s.view.angle = (s.view.angle + dx * 0.01) % (2 * Math.PI);
+              } else if (prev.moved || Math.hypot(dx, dy) > 3) {
+                const center = world({ x: -dx, y: -dy }, s.view);
+                s.follow = false;
+                s.view.x = center.x;
+                s.view.y = center.y;
+                prev.moved = true;
+              }
+              if (prev.rotate || prev.moved) {
+                prev.x = e.clientX;
+                prev.y = e.clientY;
+              }
             }
-            move(at);
+            move(pick(e.currentTarget, s, e.clientX, e.clientY));
           }}
-          onPointerCancel={() => {
-            drag.current = undefined;
-          }}
+          onPointerCancel={cancelDrag}
+          onLostPointerCapture={cancelDrag}
           onPointerUp={(e) => {
             const prev = drag.current;
-            drag.current = undefined;
-            if (!prev || prev.moved) return;
+            if (!prev || prev.id !== e.pointerId) return;
+            cancelDrag(e);
+            if (prev.rotate || prev.moved || e.button !== 0) return;
             const at = pick(e.currentTarget, s, e.clientX, e.clientY);
             move(at);
             if (measure) s.measure = s.measure.length === 1 ? [s.measure[0], at] : [at];

@@ -241,19 +241,6 @@ export class TaskFlowEngine implements ISseManagerEventHandler {
     }
   }
 
-  guardRobotWrite?: (key: string) => void;
-
-  private target(type: FlowType, input?: ValueMap) {
-    if (type !== "user" || typeof input?.robotIp !== "string" || !input.robotIp) return undefined;
-    return JSON.stringify([input.robotIp.toLowerCase(), Number(input.robotPort ?? 22)]);
-  }
-
-  blocksMapping(key: string) {
-    return [...this.flows.values()].some((record) =>
-      ["RUNNING", "PENDING", "PAUSED"].includes(record.state) && this.target(record.type, record.input) === key
-    );
-  }
-
   async createFlow(
     type: FlowType,
     dag: FlowSpec,
@@ -263,8 +250,6 @@ export class TaskFlowEngine implements ISseManagerEventHandler {
   ): Promise<FlowSummary> {
     this.ensureLogger();
     this.validateAllResolvers(dag, errorDag);
-    const device = this.target(type, input);
-    if (device) this.guardRobotWrite?.(device);
 
     const id = randomUUID();
 
@@ -737,8 +722,6 @@ export class TaskFlowEngine implements ISseManagerEventHandler {
       throw new Error("Cannot retry a running or paused flow");
     }
 
-    const device = this.target(record.type, record.input);
-    if (device) this.guardRobotWrite?.(device);
     const taskCodes = getTaskCodes(record.dag);
     const taskStates: Record<string, TaskState> = {};
     for (const code of taskCodes) {

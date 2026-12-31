@@ -9,10 +9,8 @@ export class UpdateRobotBasicInfoTask extends BaseTask {
     const robotInfo = params.robotInfo as RobotBasicInfo;
     const memStore = context?.memStore as MemStore | undefined;
 
-    if (cacheKey && robotInfo && memStore) {
-      memStore.updateCache(cacheKey, robotInfo);
-    }
-
-    return { success: true, updated: true };
+    const generation = params.cacheGeneration as string | undefined;
+    const updated = Boolean(cacheKey && robotInfo && memStore?.updateCache(cacheKey, robotInfo, generation));
+    return { success: true, updated };
   }
 }

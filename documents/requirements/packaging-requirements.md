@@ -87,7 +87,7 @@
 
 ### 5.3 产物目录（FR-PKG-003）
 
-全平台构建完成后，将六个可执行文件、示例配置及 SHA-256 清单统一交付到 `release/robotops-studio/`。打包中间文件存放在 `release/.robotops-studio-build/`。
+全平台构建完成后，`release/` 下只保留 `robotops-studio/` 一份交付，包含六个可执行文件、示例配置及 SHA-256 清单。验证成功后原位更新并清理 `release/.robotops-studio-build/` 中的中间产物，不另存日期目录、分平台目录、压缩包或旧清单。保留用户配置、日志和运行数据。发布失败时保留必要的回滚文件。
 
 ```text
 release/
@@ -371,6 +371,7 @@ config.json
 - `pkg` 打包成功。
 - 生成 Windows amd64、macOS amd64、macOS arm64、Linux amd64、Linux arm64 五类产物，并生成兼容 Ubuntu 18.04 的 Linux amd64 静态产物。
 - 统一交付目录中存在六个平台的单文件可执行程序，均通过清单校验。
+- 连续打包两次，`release/` 下均仅有 `robotops-studio/` 一份交付，用户配置、日志及数据保持可用。
 - 前端 `dist` 目录不是运行必需交付内容。
 - 构建日志中没有静默失败的压缩步骤。
 

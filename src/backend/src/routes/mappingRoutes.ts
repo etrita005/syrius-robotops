@@ -18,17 +18,19 @@ export function mappingRoutes(
   async function target(c: Context): Promise<Target> {
     const solutionId = c.req.param("solutionId")!,
       robotId = c.req.param("robotId")!;
-    const r = await robots.getRobotInfo(solutionId, robotId);
-    const id = r.basicInfo?.thingsId?.trim();
-    if (!r.address || !Number.isInteger(r.port) || r.port < 1 || r.port > 65535)
-      throw new MappingError("Invalid robot endpoint.", 422);
-    return {
-      solutionId,
-      robotId,
-      address: r.address,
-      port: r.port,
-      identity: id && id !== "..." && id !== "—" && id !== "M000000000000" ? id : undefined,
-    };
+    return service.resolveTarget({ solutionId, robotId }, async () => {
+      const r = await robots.getRobotInfo(solutionId, robotId);
+      const id = r.basicInfo?.thingsId?.trim();
+      if (!r.address || !Number.isInteger(r.port) || r.port < 1 || r.port > 65535)
+        throw new MappingError("Invalid robot endpoint.", 422);
+      return {
+        solutionId,
+        robotId,
+        address: r.address,
+        port: r.port,
+        identity: id && id !== "..." && id !== "—" && id !== "M000000000000" ? id : undefined,
+      };
+    });
   }
   app.get(root + "/status", async (c) => c.json(service.snapshot(await target(c))));
   app.post(root + "/inspect", async (c) => {
@@ -50,10 +52,13 @@ export function mappingRoutes(
   );
   app.get(root + "/runs/:runId/files/:kind", async (c) => {
     const k = c.req.param("kind")!;
-    const { path, name, hash } = service.file(await target(c), c.req.param("runId")!, k);
+    const t = await target(c);
+    const run = c.req.param("runId")!;
+    const { path, name, hash } = service.file(t, run, k);
     const check = createHash("sha256");
     for await (const chunk of createReadStream(path)) check.update(chunk);
-    if (hash !== check.digest("hex")) throw new MappingError("Cached file changed. Fetch it again.", 410);
+    if (hash !== check.digest("hex") || hash !== service.file(t, run, k).hash)
+      throw new MappingError("Cached file changed. Fetch it again.", 410);
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Content-Type", k === "png" ? "image/png" : "application/zip");
     c.header("Content-Disposition", k === "png" ? "inline" : `attachment; filename="${name}"`);

@@ -177,7 +177,7 @@ The packaging pipeline runs:
 4. `package:pkg` builds six binaries in `release/.robotops-studio-build/`. Compression happens inside `pkg` before signing.
 5. `verify` checks platform headers, macOS signature presence, the current frontend assets and the mapping toolkit. It runs `--health-check` on native targets and publishes the binaries with SHA-256 checksums in `release/robotops-studio/`. A failed file replacement triggers rollback. Run `npm --prefix src run test:packaging` to exercise the release checks.
 
-The current release contains the following files.
+Keep one current delivery under `release/`. Successful publication removes the raw pkg binaries and empty staging directory. The next build replaces the same files in place and preserves local configuration, logs and data. Keep dated copies, separate platform folders and archives out of `release/`.
 
 ```text
 release/
@@ -335,7 +335,7 @@ Tests are organized by business module, mapping to `documents/test/` test cases:
 | Robot Management | `tests/robot-management.spec.ts` | 19 | TC-E2E-ROB-001 ~ 019, including power control, duplicate aliases, and automatic list recovery |
 | Robot Diagnostics | `tests/robot-diagnostics.spec.ts` | 5 | TC-DIAG-001 ~ 008 |
 | Robot Visualization | `tests/robot-visualization.spec.ts` | 10 | TC-E2E-RV-001 ~ 016, direct/tunnel sessions, reconnect, cleanup, concurrent tabs, Solution switching, mobile controls and live image enlargement |
-| Robot Mapping | `tests/robot-mapping.spec.ts` | 9 | [TC-E2E-RM-001 ~ 009](documents/test/robot_mapping_test_cases.md), direct and tunneled monitoring, two runs, partial results and recovery |
+| Robot Mapping | `tests/robot-mapping.spec.ts` | 17 | [TC-E2E-RM-001 ~ 017](documents/test/robot_mapping_test_cases.md), direct and tunneled monitoring, two runs, partial results, recovery and independent tasks |
 | Navigation control | `tests/robot-navigation.spec.ts` | 44 | [TC-E2E-NAV-001 ~ 044](documents/test/robot_navigation_test.md), background tasks, restart recovery, retries, object management, docking, lifting and map matching |
 | Task Management | `tests/task-management.spec.ts` | 55 | TC-E2E-TASK-001 ~ 022, TC-E2E-STH-001 ~ 002, AE/GGR3/DB3/UAC/BBL suites |
 | Artifact Management | `tests/artifact-management.spec.ts` | 5 | TC-E2E-ART-001 ~ 005 |
@@ -410,6 +410,12 @@ In **Robots**, use **Open robot mapping** beside visualization in the grid or li
 **If an older build shows Remote check failed on entry**, check the running executable against the checksums in `release/robotops-studio/`. When no operation is active, close old Studio processes, launch the current executable, reload the page and select **Check status**. **Last state 2** means Picasso previously finished mapping. The time is the most recent observation. Keep the mapping data directory for service recovery.
 
 Both Robot mapping and Robot Visualization use **Back to Robots** in the top right. Leaving an active mapping session asks for confirmation and keeps the operation running.
+
+**Other tasks stay available throughout mapping.** You can create or retry tasks such as Download Alpha2 Map without exiting mapping. Navigation, carrier commands, power actions and robot or solution management also remain available under their own rules. Studio does not check their activity before preparing a map. Coordinate these operations on site. Preparing a map stops VRS and can interrupt localization, and a reboot or an upgrade can interrupt collection or saving.
+
+Save the results and restore services before changing the robot address or SSH port, deleting the robot or removing its solution. These changes discard the local mapping session and its recovery controls. Commands already sent may still complete on the original robot. Renaming the robot or closing the solution preserves the session. When the registered endpoint changes or the robot is removed, reopen mapping from the robot list. A re-added robot still collecting a map opens in view-only mode.
+
+On the live map, drag with the left mouse button to pan and use the wheel to zoom. **Hold the right mouse button and drag horizontally** to rotate around the center of the view. Shift + left drag also works. Rotation keeps Follow active and preserves measurement points. **Reset orientation** restores the original axes. Screenshots include the current rotation. The saved map and its PNG preview keep their original orientation.
 
 **Checking the map stream** starts with the WebSocket status. A non-22 SSH port automatically opens a tunnel to the robot's `127.0.0.1:10081`. Use **WS 10081 · SSH tunnel** to confirm a WebSocket connection. Hover over the status to see the local address. **SSH connected** alone only confirms control access. During collection, check the Local map and Global map update times separately. If the socket is connected but both layers are waiting, use **Check status** to verify active collection. Studio accepts live frames only while monitoring a confirmed run or a read-only collection. A pending operation or a status error can pause display. If the monitor disconnects, use **Reconnect** without starting another run.
 

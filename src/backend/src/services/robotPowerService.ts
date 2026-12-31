@@ -13,8 +13,7 @@ export interface RobotPowerResult {
 }
 
 export class RobotPowerService {
-  guard?: (key: string) => void;
-  readonly pending = new Set<string>();
+  private readonly pending = new Set<string>();
 
   constructor(
     private readonly robotService: RobotService,
@@ -32,7 +31,6 @@ export class RobotPowerService {
 
     const task = new this.powerTaskClass();
     const key = JSON.stringify([robot.address.toLowerCase(), robot.port]);
-    this.guard?.(key);
     if (this.pending.has(key)) throw new AppError("POWER_BUSY", "Power action already in progress.", 409);
     this.pending.add(key);
     try {

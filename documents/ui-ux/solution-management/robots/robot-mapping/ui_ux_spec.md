@@ -2,7 +2,7 @@
 
 **首版界面规格**　Solution Management → Robots → Robot mapping。配套[测试用例](../../../../test/robot_mapping_test_cases.md)、[软件需求](../../../../requirements/robot_mapping_requirements.md)与[软件设计](../../../../design/robot_mapping_design.md)。
 
-界面沿用 Studio 的英文文案、IBM Plex 字体、Carbon 图标与工作区导航。以下 27 张 PNG 为模拟数据渲染图。设备、坐标、时长和文件大小均为示例。点击图名可看原尺寸。实际页面使用英文 [MappingPage](../../../../../src/frontend/src/components/robots/robot-mapping/MappingPage.tsx) 和 Carbon 标准弹窗。图中分步进度、时长与现场提示用于解释交互，运行时只显示已核实的步骤。模拟设备单独显示 Simulation 标签。
+界面沿用 Studio 的英文文案、IBM Plex 字体、Carbon 图标与工作区导航。以下 28 张 PNG 为模拟数据渲染图。设备、坐标、时长和文件大小均为示例。点击图名可看原尺寸。实际页面使用英文 [MappingPage](../../../../../src/frontend/src/components/robots/robot-mapping/MappingPage.tsx) 和 Carbon 标准弹窗。图中分步进度、时长与现场提示用于解释交互，运行时只显示已核实的步骤。模拟设备单独显示 Simulation 标签。
 
 ## 1. 一眼区分采集、监视与保存
 
@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | 找到设备 | [01 网格入口](01_grid.png) · [02 列表入口](02_list.png) | 依次为电源、重启、诊断、可视化、建图。焦点框与 Open robot mapping 提示标出新增入口。 |
 | 进入及复查 | [26 空闲可准备](26_idle.png) · [27 采集中只读](27_observing.png) | 状态 0 且 VRS 已运行，旧记录不阻止准备。保留历史文件提醒。状态 1 且本机无对应轮次时显示 Mapping · View only，保留实时图、工具和 Check status，禁用变更和取件。 |
-| 检查影响 | [03 准备确认](03_prepare.png) | 确认停稳且无任务。说明停用 VRS、通过 gRPC 释放旧定位会话，仅在异常恢复时重启相关服务。状态 4 特别说明将重启 Picasso。打开页面不触发任何变更。 |
+| 检查影响 | [03 准备确认](03_prepare.png) | 提示 Other tasks remain available，由现场人员确认停稳且无操作冲突。说明停用 VRS、通过 gRPC 释放旧定位会话，仅在异常恢复时重启相关服务。状态 4 特别说明将重启 Picasso。打开页面不触发任何变更。 |
 | 准备 | [04 准备中](04_preparing.png) · [05 可开始](05_ready.png) | 使用内置凭据完成 SSH 与 sudo 认证。按实际阶段显示工具传输、停 VRS、初始化、释放 Pivot / DaVinci 和空闲复核。需要重启时显示具体服务，恢复可能持续数分钟。正常保留状态 0、2 或 3，成功后启动按钮可用。 |
 | 启动 | [06 等待开始](06_starting.png) · [07 建图中](07_mapping.png) | 显示直接调用 StartMapping 的确认提示，不重复提示初始化或重启感知。等待 Picasso 确认后等待框自动收起，保留计时和结束按钮。 |
 | 巡查 | [08 测距和轨迹](08_measure.png) · [25 Marker 详情](25_marker.png) · [19 窄屏](19_compact.png) | 检查通道、手动对照已知标记和漏扫区域。所有工具仅改变本地视图。 |
@@ -27,12 +27,12 @@
 | 查结果 | [13 结果就绪](13_result.png) · [21 读取图片](21_loading_preview.png) · [14 原始 PNG](14_preview.png) | 查看本轮时间和原图尺寸。预览不含现场叠加，关闭后仍在当前轮次。 |
 | 导出 | [15 下载进度](15_download.png) | 30.72 MB / 48.00 MB 对应 64% 传输进度。之后还有校验和浏览器保存步骤。 |
 | 再来一轮 | [22 上轮结果保护](22_next_run.png) | 提醒固定文件会被后续保存覆盖，确认已保留后复用准备状态。未保留可取消并先下载。 |
-| 退出 | [18 确认恢复](18_restore.png) · [23 恢复中](23_restoring.png) | 显示原状态和恢复目标。原先运行才启动 VRS，核实后结束本地模式。旧版机器人标记无需清理。 |
+| 退出 | [18 确认恢复](18_restore.png) · [23 恢复中](23_restoring.png) | 显示原状态和恢复目标。原先运行才启动 VRS，核实后结束本地模式。明确其他任务始终可用，退出不会恢复导航。 |
 | 处理问题 | [20 准备失败](20_prepare_failed.png) · [09 监视断开](09_disconnected.png) · [12 保存未确认](12_unconfirmed.png) · [16 只有 PNG](16_partial.png) · [17 设备异常](17_exception.png) | 按第 5 节分别处理，不能用一个“重试建图”处理所有错误。 |
 
 ## 3. 地图和工具
 
-![正交俯视图下测量两点的距离，开启可选建图轨迹](08_measure.png)
+![右键拖动让视角顺时针旋转 10°，轨迹和坐标轴同步旋转，测量距离保持 6.00 m](08_measure.png)
 
 | 对象 | 视觉与交互规则 |
 | --- | --- |
@@ -43,7 +43,7 @@
 | Marker poses | 黄色锚点和红、绿、蓝三轴投影。点击锚点查看本帧的世界坐标和四元数，下一次快照更新后解除固定。编号不可追溯时不展示 ID。图标为可读性放大，不作为真实物体尺寸。 |
 | Mapping trail | 默认关闭，紫色虚线表示本轮历史轨迹，只帮助判断通道是否走过。 |
 | Measure | 选 A、B 后标注距离，并在底部列出 ΔX、ΔY。示例为 4.80 m、3.60 m 和 6.00 m。第三次点击开始下一段，Clear 清空，Esc 退出。 |
-| 视角和截图 | 工具栏可放大、缩小、旋转、复位和截图。滚轮以光标为中心缩放，拖拽空白平移。截图带轮次、时间与冻结标记，独立于结果 PNG。 |
+| 视角和截图 | 左键拖动平移，滚轮缩放。按住右键或 Shift 加左键横拖，绕视口中心连续旋转，右拖顺时针。旋转时保持跟随和测距端点，不选取 Marker。悬停旋转按钮可查看手势说明，点击顺时针转 45°。Reset orientation 恢复方向。截图保留视角、轮次、时间与冻结标记，独立于结果 PNG。 |
 
 新轮次重新建立订阅，重连时不混用新图与已冻结的旧图。图层勾选只代表希望显示。接收状态分别使用 Waiting、帧龄、Stale 或 Frozen。Marker 行区分 Waiting 与数量 0。持续没有有效 Marker 时建议经过已知标记并检查感知和 Pivot 日志。单层过期不遮挡其余数据。
 
@@ -56,7 +56,9 @@
 | 预览 / 下载 | 先显示轮次和文件。总量未知用不定进度，已知后显示字节。校验失败不生成完成通知。 |
 | 恢复 | 列出本次实际变更，逐项核对。失败仍保留结果和恢复记录。 |
 
-现场条件由 FAE 阅读后按确认按钮，下一轮覆盖需明确点击 Accept & start。渲染图中的复选框展示确认意图。提交前 Cancel 和 Esc 返回原页面。提交后 Hide progress 或 Esc 只收起等待框。收起后在会话区保留步骤和 View progress，冲突操作禁用。应用内离页提示“建图仍在继续”或“VRS 仍停用”。浏览器突然关闭由后台保留状态和回收隧道。
+现场条件由 FAE 阅读后按确认按钮，下一轮覆盖需明确点击 Accept & start。渲染图中的复选框展示确认意图。提交前 Cancel 和 Esc 返回原页面。提交后 Hide progress 或 Esc 只收起等待框。收起后在会话区保留步骤和 View progress，仅禁用本次建图中不能并行的按钮。离页确认说明其他任务仍可用、建图操作继续、VRS 不会自动恢复。提醒改址、换端口、删除机器人或方案前先保存结果并恢复原服务。浏览器突然关闭由后台保留状态和回收隧道。
+
+**其他功能**　任务、导航、载具、电源、机器人和方案管理界面不显示建图占用告警，也不因建图模式禁用操作。准备或恢复确认框不要求先关闭其他功能。现场需自行协调会影响定位、服务或供电的操作。导航停车告警、电源重复操作提示和实际设备错误仍按各自流程展示。
 
 ![结束建图后等待 Picasso 保存](11_saving.png)
 
@@ -68,13 +70,14 @@
 
 | 界面状态 | 仍然可做 | 禁止或需要核对 |
 | --- | --- | --- |
+| [目标变更或删除](28_target_changed.png) | 从 Back to Robots 返回机器人列表，核对目标后重新进入。页面关闭旧确认框和监视，清空旧画面 | 不继续向旧地址申请操作。新登记若仍在采集，仅显示只读监视。网络短时中断不按目标删除处理 |
 | [Preparation failed](20_prepare_failed.png) | 按提示查看磁盘、目录权限、sudo 授权、工具校验或感知故障。Copy diagnostics 提供操作、步骤、状态、观测时间与服务摘要。复查成功即清除过期的准备告警。Last state 时间表示设备观测时间。首次读取状态 2 且存在历史文件时提示保留已有文件 | 不允许直接开始，不掩盖已发生的停服 |
-| [WS offline](09_disconnected.png) | 显示冻结底图和最新时间，Reconnect 仅修复监视。SSH 可用且本轮在采集时仍允许结束 | 清除动态层，不因画面中断释放设备锁 |
+| [WS offline](09_disconnected.png) | 显示冻结底图和最新时间，Reconnect 仅修复监视。SSH 可用且本轮在采集时仍允许结束 | 清除动态层，不因画面中断丢弃建图操作记录 |
 | SSH host key verification failed | 配置了指纹表但校验失败时显示 SSH unconfirmed，提示检查登记地址、端口和主机指纹。未配置指纹时按实际连接和设备状态展示 | 即使直连 WS 正常也不得绕过校验，检查状态不会触发建图 |
 | SSH unavailable | 保留仍可信的监视数据，展示最后确认时间，恢复 SSH 后 Check status | 禁止凭仍在刷新的画面开始或结束 |
 | [Save unconfirmed](12_unconfirmed.png) | 复查原作业、Picasso 和文件，查看脱敏详情 | 禁止再次发送结束、开始新轮或恢复 VRS |
 | [Partial result](16_partial.png) | 可查看本轮有效 PNG。Check status 复核设备和文件，异常时可用 Copy diagnostics 复制诊断摘要 | ZIP 不可用时禁止下载、不显示交付完成 |
-| [Mapping failed](17_exception.png) | 状态 4 时显示 Picasso exception 和 Prepare mapping 指引。SSH 确认且无冲突时准备按钮可用，确认后先释放定位会话再重启 Picasso。Check status 和 Copy diagnostics 保留 | 禁止自动重置、直接开始或结束、恢复 VRS 和取件。SSH 失联或仍有作业时也禁用准备 |
+| [Mapping failed](17_exception.png) | 状态 4 时显示 Picasso exception 和 Prepare mapping 指引。SSH 和服务状态已确认且无其他建图操作时准备按钮可用，确认后先释放定位会话再重启 Picasso。Check status 和 Copy diagnostics 保留 | 禁止自动重置、直接开始或结束、恢复 VRS 和取件。SSH 失联或仍有作业时也禁用准备 |
 | Transfer failed | 清理未完成的本地文件，单独重试传输 | 不再触发保存，源文件已变化时重新核验 |
 | Restore failed | 保留原服务状态、当前状态和已保存文件。断线后 Check status 核对感知、Picasso 和原 VRS 状态。已恢复则退出，仍未恢复时由 FAE 重试 | 直至确认恢复前禁用准备和开始，不自动下发导航 |
 

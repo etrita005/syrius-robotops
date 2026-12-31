@@ -1,10 +1,23 @@
 import { createHash } from "node:crypto";
-import { copyFile, lstat, mkdir, readFile, rename, rm } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, rename, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import type { targets } from "./release-targets.js";
+import { targets } from "./release-targets.js";
 
 type Target = (typeof targets)[number];
+
+// Only remove known pkg outputs. A nonempty directory may hold unrelated files.
+export async function clearPackageOutputs(directory: string) {
+  const stat = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!stat) return;
+  if (!stat.isDirectory()) throw new Error(`Expected a staging directory: ${directory}`);
+  for (const { raw } of targets) await rm(join(directory, raw), { force: true });
+  await rmdir(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY") throw error;
+  });
+}
 
 export function checkExecutable({ raw }: Target, data: Buffer) {
   const arm = raw.endsWith("-arm64");
@@ -30,7 +43,8 @@ export function checkExecutable({ raw }: Target, data: Buffer) {
       if (data.readUInt32LE(p) === 0x1d) {
         const offset = data.readUInt32LE(p + 8);
         const length = data.readUInt32LE(p + 12);
-        if (length >= 12 && offset + length === data.length && data.readUInt32BE(offset) === 0xfade0cc0) return;
+        if (length >= 12 && offset + length === data.length && data.readUInt32BE(offset) === 0xfade0cc0)
+          return;
       }
       p += size;
     }
