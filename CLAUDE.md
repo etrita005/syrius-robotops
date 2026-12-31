@@ -72,8 +72,9 @@ syrius-robotops/
 ### All-platform packaging
 
 - Run `npm --prefix src run package:all` from the repository root.
-- Deliver all six executables in `release/robotops-studio/`. The targets are Windows x64, macOS Intel, macOS Apple Silicon, Linux x64, Linux x64 static and Linux ARM64. The delivery directory also contains the example configuration and binary SHA-256 checksums.
-- Use `release/.robotops-studio-build/` to stage raw pkg output. During release verification, launch an executable from the current delivery and check the affected workflow in its embedded UI.
+- Keep exactly one current delivery in `release/robotops-studio/`. Replace the previous delivery in place after verification. Include Windows x64, macOS Intel, macOS Apple Silicon, Linux x64, Linux x64 static, Linux ARM64, the example configuration and the binary SHA-256 checksums.
+- Use `release/.robotops-studio-build/` only for temporary pkg output. After a successful build, remove generated staging files and check that `release/` contains only `robotops-studio/`. Do not keep dated copies, platform directories, archives or old checksums alongside it. Preserve runtime configuration, logs, data and rollback files needed to recover a failed publish.
+- Verify the delivered SHA-256 checksums. Launch a native executable from `release/robotops-studio/` and check the affected workflow in its embedded UI.
 
 ### Backend
 

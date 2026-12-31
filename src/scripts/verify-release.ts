@@ -4,11 +4,12 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:f
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deliveryDir, packageStagingDir, releaseRoot, targets } from "./release-targets.js";
-import { checkAssets, checkExecutable, loadAssets, publish } from "./release.js";
+import { checkAssets, checkExecutable, clearPackageOutputs, loadAssets, publish } from "./release.js";
 
 const backend = fileURLToPath(new URL("../backend/", import.meta.url));
 const checksumFile = "robotops-studio-binaries-SHA256SUMS.txt";
-const platform = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "win" : process.platform;
+const platform =
+  process.platform === "darwin" ? "macos" : process.platform === "win32" ? "win" : process.platform;
 const native = `robotops-studio-${platform}-${process.arch}${platform === "win" ? ".exe" : ""}`;
 
 async function main(): Promise<void> {
@@ -41,6 +42,7 @@ async function main(): Promise<void> {
       "config.example.json",
       checksumFile,
     ]);
+    await clearPackageOutputs(packageStagingDir);
   } catch (error) {
     keepBackup = error instanceof AggregateError;
     throw error;

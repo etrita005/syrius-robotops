@@ -177,7 +177,7 @@ The packaging pipeline runs:
 4. `package:pkg` builds six binaries in `release/.robotops-studio-build/`. Compression happens inside `pkg` before signing.
 5. `verify` checks platform headers, macOS signature presence, the current frontend assets and the mapping toolkit. It runs `--health-check` on native targets and publishes the binaries with SHA-256 checksums in `release/robotops-studio/`. A failed file replacement triggers rollback. Run `npm --prefix src run test:packaging` to exercise the release checks.
 
-The current release contains the following files.
+Keep one current delivery under `release/`. Successful publication removes the raw pkg binaries and empty staging directory. The next build replaces the same files in place and preserves local configuration, logs and data. Keep dated copies, separate platform folders and archives out of `release/`.
 
 ```text
 release/
