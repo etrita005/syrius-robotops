@@ -56,8 +56,38 @@ function formatResultValue(value: unknown): string {
   return String(value);
 }
 
-function isCopyable(value: string): boolean {
-  return value.startsWith("aws ") || value.startsWith("s3://") || value.startsWith("http");
+function isValidIpv4Address(value: string): boolean {
+  const parts = value.split(".");
+  return (
+    parts.length === 4 &&
+    parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+  );
+}
+
+export function isCopyable(value: string): boolean {
+  return (
+    value.startsWith("aws ") ||
+    value.startsWith("s3://") ||
+    value.startsWith("http") ||
+    isValidIpv4Address(value)
+  );
+}
+
+export function extractWifiIpResult(task: TaskDefinition): string | null {
+  const taskResults = task.taskResults ?? {};
+  for (const fields of Object.values(taskResults)) {
+    const wifiIp = (fields as Record<string, unknown> | undefined)?.wifiIp;
+    if (typeof wifiIp === "string" && isValidIpv4Address(wifiIp.trim())) {
+      return wifiIp.trim();
+    }
+  }
+  const results = task.results ?? {};
+  for (const value of Object.values(results)) {
+    if (typeof value === "string" && isValidIpv4Address(value.trim())) {
+      return value.trim();
+    }
+  }
+  return null;
 }
 
 function extractS3Result(task: TaskDefinition): string | null {
@@ -123,13 +153,16 @@ export default function TasksView({ solutionId, onBackToSolutions }: TasksViewPr
   const renderResultSummary = (t: TaskDefinition) => {
     if (t.state !== "COMPLETED") return t.resultSummary;
     const s3Url = extractS3Result(t);
-    if (!s3Url) return t.resultSummary;
+    const wifiIp = s3Url ? null : extractWifiIpResult(t);
+    if (!s3Url && !wifiIp) return t.resultSummary;
+    const copyableValue = s3Url ?? wifiIp ?? "";
+    const copyLabel = s3Url ? "S3 URL" : "IP address";
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", alignItems: "flex-start" }}>
         <span style={{ fontSize: "0.75rem", color: textSecondary }}>{t.resultSummary}</span>
         <span
-          title="Copy S3 download URL"
-          onClick={() => copyText(s3Url, "S3 URL")}
+          title={s3Url ? "Copy S3 download URL" : "Copy IP address"}
+          onClick={() => copyText(copyableValue, copyLabel)}
           style={{
             fontSize: "0.75rem",
             fontFamily: "monospace",
@@ -139,7 +172,7 @@ export default function TasksView({ solutionId, onBackToSolutions }: TasksViewPr
             textDecoration: "underline",
           }}
         >
-          {s3Url}
+          {copyableValue}
         </span>
       </div>
     );

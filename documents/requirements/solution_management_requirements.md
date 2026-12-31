@@ -576,6 +576,22 @@ TaskFlowEngine 持久化的 `user` 类型任务（Flow）数据 Schema：
 - 保留手动 Disconnect / Connect，取消 Saved Robots 和机器人身份持久化；详细功能、安全与生命周期要求见[robot_visualization 需求](robot_visualization_requirements.md)。
 - Inspector 可开启[导航控制](robot_navigation_requirements.md)。普通模式和模拟模式支持显式启动单点、循环和随机任务。无需逐单勾选，支持逐点重试和到点设置或清空载具。同级载具与设施栏使用跨方案共享库。切换方案或机器人保留已受理任务。回到原登记项可查看并停止，删除登记或更换设备须停止原任务。
 
+**FR-SOL-021d**：系统应提供面向多台 Linux 机器人的“配置机器人网络”（Configure Robot Network）任务类型。
+
+- 该任务类型通过 Tasks 子界面的 Create Task 流程创建，`type = "configure-robot-network"`，`name = "Configure Robot Network"`，`robotSelection.mode = "multiple"`，不提供手动 device id 输入（`manualDeviceIdInput` 未启用）。
+- 支持的 SSID 加密类型：WPA/WPA2-Personal (PSK)、WPA3-Personal (SAE)、WPA/WPA2-Enterprise (PEAP)、Open（无加密）。
+- 参数包含必填的 `securityType`（下拉选择加密类型）和 `ssid`，以及按加密类型动态显示/校验的 `username`、`password`：
+  - WPA/WPA2-Personal (PSK)、WPA3-Personal (SAE)：仅显示并必填 `password`，不显示 `username`；
+  - WPA/WPA2-Enterprise (PEAP)：显示并必填 `username` 与 `password`；
+  - Open：不显示 `username` 与 `password`，仅需 `ssid`；
+  - 在 Params 步骤切换加密类型时，应即时调整可见字段与必填校验；不可见参数不参与必填校验，确认摘要中密码以掩码显示。
+- 机器人侧通过 NetworkManager 的 `nmcli` 创建/更新名为 `robotops-wifi` 的 Wi-Fi 连接配置并发起连接，命令以 root 权限执行；配置连接前应重新扫描当前可用 Wi-Fi。
+- 连接成功后必须检查机器人当前激活的 Wi-Fi 连接名称与 SSID 是否与任务中设置的 SSID 一致；不一致时任务失败，不返回 IP。
+- RobotOps 通过有线网络等不会因 Wi-Fi 切换而断开的 SSH 通道执行任务；`nmcli` 连接成功且 SSID 校验通过后读取该 Wi-Fi 网卡新获取的 IPv4 地址，并作为任务结果返回。
+- 任务成功后，Tasks 列表的 Result 列以可复制的蓝色下划线文本展示新 IP（行为类似 Collect BlackBox Logs 的 S3 链接），任务详情中同样支持复制；仅展示 IP，不自动修改方案中该机器人的地址。
+- 为每台选中的机器人各创建一条独立 flow（每条 flow 一条任务记录），DAG 为单节点并调用后端 `ConfigureRobotNetworkTask`，预期结果变量为 `network_configured` 与 `wifi_ip`。
+- 任务失败时（如未找到 Wi-Fi 网卡、`nmcli` 不可用、连接失败、连接后的 SSID 与任务设置不一致、未获取到 IPv4 地址）flow 进入 `FAILED`。
+
 **FR-SOL-022**：系统应支持编辑机器人别名和地址。
 
 - 用户在列表中可直接编辑 `alias` 字段（内联编辑或弹窗编辑）。

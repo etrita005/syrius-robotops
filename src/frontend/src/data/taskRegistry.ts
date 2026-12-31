@@ -3,13 +3,40 @@ export interface RobotSelection {
   description?: string;
 }
 
+export interface TaskParamOption {
+  label: string;
+  value: string;
+}
+
+export interface TaskParamVisibility {
+  param: string;
+  values: string[];
+}
+
 export interface TaskParamDescriptor {
-  type: "artifact" | "text" | "number" | "select" | "checkbox" | "multiselect";
+  type: "artifact" | "text" | "number" | "password" | "select" | "checkbox" | "multiselect";
   label: string;
   required: boolean;
   description?: string;
   defaultValue?: string;
-  options?: string[];
+  options?: (string | TaskParamOption)[];
+  visibleWhen?: TaskParamVisibility;
+}
+
+export function isParamVisible(
+  desc: TaskParamDescriptor,
+  params: Record<string, string>
+): boolean {
+  if (!desc.visibleWhen) {
+    return true;
+  }
+  return desc.visibleWhen.values.includes(params[desc.visibleWhen.param] ?? "");
+}
+
+export function getTaskParamOption(
+  option: string | TaskParamOption
+): TaskParamOption {
+  return typeof option === "string" ? { label: option, value: option } : option;
 }
 
 export interface DagResolver {
@@ -1170,6 +1197,37 @@ const SET_THRESHOLDS_DAG: DagDefinition = {
   },
 };
 
+const CONFIGURE_ROBOT_NETWORK_DAG: DagDefinition = {
+  tasks: {
+    configureNetwork: {
+      requires: [
+        "robotIp",
+        "robotPort",
+        "securityType",
+        "ssid",
+        "username",
+        "password",
+      ],
+      resolver: {
+        name: "ConfigureRobotNetworkTask",
+        params: {
+          robotIp: "robotIp",
+          robotPort: "robotPort",
+          securityType: "securityType",
+          ssid: "ssid",
+          username: "username",
+          password: "password",
+        },
+        results: {
+          done: "network_configured",
+          wifiIp: "wifi_ip",
+        },
+      },
+      provides: ["network_configured", "wifi_ip"],
+    },
+  },
+};
+
 const UNINSTALL_L4T_DOWNLOADER_DAG: DagDefinition = {
   tasks: {
     uninstall: {
@@ -1955,6 +2013,56 @@ export const TASK_REGISTRY: TaskRegistry = {
           type: "artifact",
           label: "Flagfile config package",
           required: true,
+        },
+      },
+    },
+    {
+      type: "configure-robot-network",
+      name: "Configure Robot Network",
+      description:
+        "Configure selected Linux robots to connect to a Wi-Fi network via NetworkManager (nmcli) and read back each robot's new IPv4 address.",
+      robotSelection: {
+        mode: "multiple",
+        description:
+          "Select one or more target robots to configure Wi-Fi network.",
+      },
+      dag: CONFIGURE_ROBOT_NETWORK_DAG,
+      expectedResults: ["network_configured", "wifi_ip"],
+      params: {
+        securityType: {
+          type: "select",
+          label: "Security Type",
+          description: "SSID security type.",
+          required: true,
+          options: [
+            { label: "WPA/WPA2-Personal (PSK)", value: "wpa-psk" },
+            { label: "WPA3-Personal (SAE)", value: "wpa3-sae" },
+            { label: "WPA/WPA2-Enterprise (PEAP)", value: "wpa-eap" },
+            { label: "Open (No encryption)", value: "open" },
+          ],
+        },
+        ssid: {
+          type: "text",
+          label: "SSID",
+          description: "Target Wi-Fi network name.",
+          required: true,
+        },
+        username: {
+          type: "text",
+          label: "Username",
+          description: "802.1X identity for WPA/WPA2-Enterprise (PEAP).",
+          required: true,
+          visibleWhen: { param: "securityType", values: ["wpa-eap"] },
+        },
+        password: {
+          type: "password",
+          label: "Password",
+          description: "Wi-Fi or 802.1X password.",
+          required: true,
+          visibleWhen: {
+            param: "securityType",
+            values: ["wpa-psk", "wpa3-sae", "wpa-eap"],
+          },
         },
       },
     },

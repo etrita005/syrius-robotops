@@ -337,7 +337,7 @@ Tests are organized by business module, mapping to `documents/test/` test cases:
 | Robot Visualization | `tests/robot-visualization.spec.ts` | 10 | TC-E2E-RV-001 ~ 016, direct/tunnel sessions, reconnect, cleanup, concurrent tabs, Solution switching, mobile controls and live image enlargement |
 | Robot Mapping | `tests/robot-mapping.spec.ts` | 17 | [TC-E2E-RM-001 ~ 017](documents/test/robot_mapping_test_cases.md), direct and tunneled monitoring, two runs, partial results, recovery and independent tasks |
 | Navigation control | `tests/robot-navigation.spec.ts` | 44 | [TC-E2E-NAV-001 ~ 044](documents/test/robot_navigation_test.md), background tasks, restart recovery, retries, object management, docking, lifting and map matching |
-| Task Management | `tests/task-management.spec.ts` | 55 | TC-E2E-TASK-001 ~ 022, TC-E2E-STH-001 ~ 002, AE/GGR3/DB3/UAC/BBL suites |
+| Task Management | `tests/task-management.spec.ts` | 75 | TC-E2E-TASK-001 ~ 022, TC-E2E-STH-001 ~ 002, TC-E2E-CRN-001 ~ 002, AE/GGR3/DB3/UAC/BBL suites |
 | Artifact Management | `tests/artifact-management.spec.ts` | 5 | TC-E2E-ART-001 ~ 005 |
 | System Logs | `tests/system-logs.spec.ts` | 7 | TC-E2E-SL-001 ~ 007 |
 | Cross-Module | `tests/cross-module.spec.ts` | 6 | TC-E2E-CROSS-001 ~ 006 |
@@ -355,13 +355,14 @@ Shared fixtures and API utility helpers are in `fixtures/test-fixture.ts`.
 | Blackbox Log Collection | TC-BBL-* | Protocol helpers, region config, task validation, mock result, flow integration, registration |
 | Robot Power Control | TC-PWR-001 ~ TC-PWR-013 | Shutdown (D-Bus) and reboot commands, validation, failure tolerance (all failures ignored), `RobotPowerService`, REST endpoint, batch DAGs |
 | Set Charging Thresholds | TC-STH-001 ~ TC-STH-006 | Four-threshold D-Bus set, 5 s sleep + GetThresholds read-back verification, validation before SSH, sudo-free single-retry execution, mock, flow integration |
+| Configure Robot Network | TC-CRN-001 ~ TC-CRN-006, TC-UNIT-FE-CRN-001 ~ 003, TC-E2E-CRN-001 ~ 002 | `nmcli` Wi-Fi configuration for PSK/SAE/PEAP/Open, conditional credential fields (password masked), batch fan-out, new IP display and copy |
 | Robot Diagnostics | [TC-DIAG-001 ~ 008](documents/test/robot_diagnostics_test_cases.md) | Model-specific instances, mocked WebSocket, range and intensity filters, raw sample counts, stop/retry/close |
 | Robot Visualization | [TC-RV / TC-E2E-RV](documents/test/robot_visualization_test_cases.md) | SSH tunnel lifecycle, session API, page auto/manual connection, cleanup, reference protocol/render regression |
 | Robot Mapping | [TC-RM / TC-E2E-RM](documents/test/robot_mapping_test_cases.md) | Device state, operation recovery, service baselines, file verification and geometry |
 | Navigation control | [NAV-INT-01 ~ 44](documents/test/robot_navigation_test.md) | Plans, cancellation, recovery, shared map interactions and loopback Marie HTTP, VRS gRPC and SSH tests |
 | E2E (Playwright) | TC-E2E-SOL/ROB/TASK/STH/ART/SL/CROSS/RV/RM/NAV | Browser-based tests against the mock backend |
 
-Test case documents: `documents/test/solution_management_test_cases.md`, `documents/test/artifact_management_test_cases.md`, `documents/test/task_flow_engine_test_cases.md`, `documents/test/cross_module_test_cases.md`, `documents/test/blackbox_log_collection_test_cases.md`, `documents/test/robot_power_control_test_cases.md`, `documents/test/set_thresholds_test_cases.md`, `documents/test/robot_diagnostics_test_cases.md`, `documents/test/robot_visualization_test_cases.md`, `documents/test/robot_mapping_test_cases.md`
+Test case documents: `documents/test/solution_management_test_cases.md`, `documents/test/artifact_management_test_cases.md`, `documents/test/task_flow_engine_test_cases.md`, `documents/test/cross_module_test_cases.md`, `documents/test/blackbox_log_collection_test_cases.md`, `documents/test/robot_power_control_test_cases.md`, `documents/test/set_thresholds_test_cases.md`, `documents/test/configure_robot_network_test_cases.md`, `documents/test/robot_diagnostics_test_cases.md`, `documents/test/robot_visualization_test_cases.md`, `documents/test/robot_mapping_test_cases.md`
 
 ## Generating the User Manual
 

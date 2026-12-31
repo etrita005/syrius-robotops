@@ -36,6 +36,10 @@ export class SshCommandTask extends BaseTask {
     return _params.sshCommand as string;
   }
 
+  protected sanitizeCommandForLog(command: string): string {
+    return command;
+  }
+
   protected buildParams(params: ValueMap): SshCommandParams {
     const sshPassword = (params.sshPassword as string) ?? SSH_PASSWORD;
     const rawCommand = this.getSshCommand(params);
@@ -179,7 +183,14 @@ export class SshCommandTask extends BaseTask {
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
         this.log.error(
-          { host, port, attempt, maxRetries, err: lastError.message, command },
+          {
+            host,
+            port,
+            attempt,
+            maxRetries,
+            err: lastError.message,
+            command: this.sanitizeCommandForLog(command),
+          },
           'Command attempt failed'
         );
         if (attempt < maxRetries) {

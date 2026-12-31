@@ -1147,6 +1147,53 @@ v1/solutions/{solutionId}/{feature-namespace}/{resourceId}
 - DAG 参数映射：`robotIp`、`robotPort`、`threshold1`~`threshold4` 直接引用 input 变量；`provides: ["thresholds_set"]`。
 - Mock 变体 `MockSetThresholdsTask` 校验参数、记录日志、`sleep 1s`，直接返回成功并带 `verified: true`，供无机器人环境下的 E2E 与 flow 测试使用。
 
+### 9.14 Configure Robot Network（配置机器人网络）
+
+批量配置 Linux 机器人连接到指定 Wi-Fi 网络，并在连接成功后回显机器人新的 IPv4 地址。沿用通用的 Create Task 四步模态框，后端通过 `nmcli` 执行，结果仅展示 IP、不改写方案中的机器人地址。
+
+**入口与步骤**
+
+- Task Registry 中新增任务类型：`type: "configure-robot-network"`，`name: "Configure Robot Network"`，`robotSelection.mode = "multiple"`，`manualDeviceIdInput` 未启用，`expectedResults: ["network_configured", "wifi_ip"]`。
+- **Step 1**：选择 "Configure Robot Network"。
+- **Step 2**：复选一台或多台目标机器人（可 Select All）。
+- **Step 3**：动态渲染参数。先选择 SSID 加密类型，再输入 SSID，并根据类型显示用户名/密码输入框。
+- **Step 4**：确认摘要（密码显示为 `••••••••`）后点击 "Create"。
+
+**参数表**
+
+| 参数 | 类型 | 必填 | 取值/显示条件 | 说明 |
+|------|------|------|----------------|------|
+| `securityType` | `select` | 是 | `wpa-psk` / `wpa3-sae` / `wpa-eap` / `open` | SSID 加密类型；选项以对象形式提供 label/value |
+| `ssid` | `text` | 是 | 非空 | 目标 Wi-Fi SSID |
+| `username` | `text` | 条件必填 | 仅 `wpa-eap` 时显示并必填 | 802.1X 身份标识 |
+| `password` | `password` | 条件必填 | `wpa-psk` / `wpa3-sae` / `wpa-eap` 时显示并必填 | Wi-Fi/802.1X 密码，输入框掩码 |
+
+**条件显示与校验**
+
+- `TaskParamDescriptor` 新增 `visibleWhen?: { param: string; values: string[] }`，前端根据其它参数值判断字段是否可见；`options` 支持 `{ label, value }` 对象；新增 `password` 参数类型（Carbon `TextInput type="password"`）。
+- Params 步骤实时计算可见字段：仅对可见且 `required` 的参数做必填校验，任一可见必填项为空时禁用 "Next"。
+- 切换 `securityType` 时清空其所有依赖字段（`username`、`password`）的值，避免旧凭据跨类型复用；提交时所有参数字段均存在（隐藏字段为空字符串），满足 DAG `requires` 变量要求。
+- 确认摘要跳过不可见字段，并将 `password` 值掩码为 `••••••••`。
+
+**批量 fan-out 与 DAG**
+
+- 点击 "Create" 后，前端对每台选中的机器人各调用一次 `POST /api/flows`，`input` 中包含 `solutionId`、`robotIds:[robotId]`、`robotIp`、`robotPort`、`deviceId:""` 以及 `securityType`、`ssid`、`username`、`password`。
+- 选择 N 台机器人会生成 N 条独立 flow/任务记录。
+- 单节点 `configureNetwork` DAG：`requires: ["robotIp","robotPort","securityType","ssid","username","password"]`，`resolver.name = "ConfigureRobotNetworkTask"`，`resolver.results = { done: "network_configured", wifiIp: "wifi_ip" }`，`provides: ["network_configured","wifi_ip"]`。
+
+**请求路径**
+
+- 复用现有 `POST /api/flows`，不新增 REST 接口。
+
+**执行与结果语义**
+
+- 后端先把参数规范化与校验，再生成远程 shell 脚本，base64 编码后通过单条 SSH 命令以 sudo 执行，避免密码等特殊字符破坏命令结构。
+- 脚本自动探测 Wi-Fi 网卡（`nmcli -t -f DEVICE,TYPE device` 中 `TYPE=wifi` 的首个设备），开启 radio 后执行 `nmcli device wifi rescan ifname "$IFACE"`（忽略扫描限频错误并等待 2 秒）重新扫描当前 Wi-Fi，删除同名旧配置 `robotops-wifi`，按加密类型创建配置（PSK：`wifi-sec.key-mgmt wpa-psk`；SAE：`sae`；PEAP：`wpa-eap` + `802-1x.eap peap` + `identity` + `password` + `phase1/2` 默认 MSCHAPv2；Open：不设置安全属性），随后执行 `nmcli -w 60 connection up robotops-wifi`；连接成功后校验该网卡当前激活连接（`nmcli -g GENERAL.CONNECTION device show "$IFACE"`）必须为 `robotops-wifi`，且其配置的 SSID（`nmcli -g 802-11-wireless.ssid connection show "$ACTIVE_CONNECTION"`，反转义后）必须与任务 `ssid` 完全一致，否则报错退出；校验通过后轮询读取该网卡的全局 IPv4 地址，最终输出 `ROBOTOPS_WIFI_IFACE=<iface>` 与 `ROBOTOPS_WIFI_IP=<ip>`。
+- `onExec` 解析输出并返回 `{ ...baseResult, wifiIp, wifiInterface, ssid, securityType }`；缺少 IP 标记、命令失败或参数非法均抛错，flow 进入 `FAILED`。
+- 密码不写入应用日志：SSH 失败日志中的命令通过可重写脱敏钩子隐藏，任务结果也不包含密码/用户名。
+- 任务成功后，Tasks 列表 Result 列通过 `wifiIp` 字段展示可复制的新 IP（蓝色下划线，点击复制并弹出 toast），任务详情中 `wifiIp` 也提供 Copy 按钮；不修改机器人存储地址。
+- Mock 变体 `MockConfigureRobotNetworkTask` 校验参数、记录脱敏日志、`sleep 1s`，返回固定 `wifiIp: "192.168.1.50"`、`wifiInterface: "wlan0"`，供 E2E 与 flow 测试使用。
+
 ---
 
 ## 10. 非功能需求与性能设计
