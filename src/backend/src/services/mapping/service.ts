@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID, createHash, randomInt } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -36,6 +36,8 @@ import {
   scopeKey,
 } from "./model.js";
 
+type Scope = Pick<Target, "solutionId" | "robotId">;
+type Address = Pick<Target, "address" | "port">;
 type Phase = "Idle" | "Ready" | "Mapping" | "Results" | "Review";
 type Operation = {
   id: string;
@@ -81,7 +83,6 @@ type Options = {
   device: Device;
   directory: string;
   mock: boolean;
-  lock?: (key: string) => boolean;
   knownRobots?: () => Iterable<{ address: string; port: number; thingsId: string }>;
   notify?: (event: { solutionId: string; robotId: string; revision: number }) => void;
   stableMs?: number;
@@ -99,9 +100,11 @@ const expired = 24 * 3600_000;
 const externalMapping = "Mapping is in progress. This session is read-only.";
 const picassoException =
   "Picasso exception. Confirm the robot is idle, then select Prepare mapping to recover Picasso.";
-const conflict = "Mapping is active. Finish the run and exit mapping before changing this robot.";
+const changedTarget = "Mapping target changed. Check the robot and refresh its status.";
 export class MappingService {
   private entries = new Map<string, Entry>();
+  private lookups = new Set<Scope>();
+  private unverified = new WeakSet<Entry>();
   private inspecting = new Map<Entry, Promise<void>>();
   private retry = new Map<Entry, { after: number; count: number }>();
   private timer?: ReturnType<typeof setInterval>;
@@ -140,11 +143,47 @@ export class MappingService {
       if (statSync(path).mtimeMs < Date.now() - expired) rmSync(path, { force: true });
     }
   }
+  // Registration and journal writes can be separated by an application crash.
+  async reconcileTargets(lookup: (scope: Scope) => Promise<Address | undefined>) {
+    for (const e of [...this.entries.values()]) {
+      const { solutionId, robotId } = e.target;
+      let registered: Address | undefined;
+      try {
+        registered = await lookup({ solutionId, robotId });
+      } catch {
+        // Do not contact an unverified address or lose recovery data on a transient read error.
+        this.unverified.add(e);
+        log.warn({ solutionId, robotId }, "Mapping registration lookup deferred");
+        continue;
+      }
+      if (!this.current(e)) continue;
+      if (!registered || endpoint(e.target) !== endpoint(registered)) {
+        this.detach(
+          solutionId,
+          robotId,
+          registered && { address: registered.address, port: registered.port },
+        );
+      }
+    }
+  }
+  // Invalidate a lookup even when the robot has no mapping entry yet.
+  async resolveTarget(scope: Scope, read: () => Promise<Target>) {
+    const ticket = { ...scope };
+    this.lookups.add(ticket);
+    try {
+      const target = await read();
+      if (!this.lookups.has(ticket)) throw new MappingError(changedTarget);
+      return target;
+    } finally {
+      this.lookups.delete(ticket);
+    }
+  }
   monitor() {
     this.timer = setInterval(() => {
       for (const e of this.entries.values()) {
         if (
           (e.probe?.state === 1 || e.phase === "Mapping" || e.pending) &&
+          !this.unverified.has(e) &&
           !running(e) &&
           Date.now() >= (this.retry.get(e)?.after ?? 0)
         ) {
@@ -166,26 +205,49 @@ export class MappingService {
     }
     return keys;
   }
-  locked(key: string) {
-    return [...this.entries.values()].some((e) => active(e) && this.endpoints(e.target).has(key));
+  // Called only after a committed endpoint change or deletion. Never send a command to either robot.
+  detach(solutionId: string, robotId?: string, replacement?: Address) {
+    for (const lookup of this.lookups) {
+      if (lookup.solutionId === solutionId && (!robotId || lookup.robotId === robotId))
+        this.lookups.delete(lookup);
+    }
+    for (const [key, e] of [...this.entries]) {
+      if (e.target.solutionId !== solutionId || (robotId && e.target.robotId !== robotId)) continue;
+      this.entries.delete(key);
+      this.retry.delete(e);
+      try {
+        if (robotId && replacement) {
+          const fresh = this.get({ solutionId, robotId, ...replacement });
+          fresh.revision = e.revision;
+          this.save(fresh);
+        } else {
+          rmSync(this.journal(e), { force: true });
+        }
+      } catch {
+        log.warn({ solutionId, robotId: e.target.robotId }, "Mapping journal cleanup failed");
+      }
+    }
   }
-  assertMutable(solutionId: string, robotId?: string) {
-    if (
-      [...this.entries.values()].some(
-        (e) => active(e) && e.target.solutionId === solutionId && (!robotId || e.target.robotId === robotId),
-      )
-    )
-      throw new MappingError(conflict);
+  private current(e: Entry) {
+    return this.entries.get(scopeKey(e.target)) === e;
+  }
+  private assertCurrent(e: Entry) {
+    if (!this.current(e)) throw new MappingError(changedTarget);
+  }
+  private journal(e: Entry) {
+    return join(this.options.directory, fingerprint(scopeKey(e.target)) + ".json");
   }
   private get(t: Target) {
     const key = scopeKey(t);
     let e = this.entries.get(key);
-    const revision = e?.revision ?? 0;
-    if (
-      e &&
-      (endpoint(e.target) !== endpoint(t) ||
-        (e.target.identity && t.identity && e.target.identity !== t.identity))
-    ) {
+    // A deleted registration may be imported again with the same IDs.
+    const revision = e?.revision ?? randomInt(2 ** 47);
+    if (e && this.unverified.delete(e) && endpoint(e.target) !== endpoint(t)) {
+      this.detach(t.solutionId, t.robotId, { address: t.address, port: t.port });
+      e = this.entries.get(key);
+    }
+    if (e && endpoint(e.target) !== endpoint(t)) throw new MappingError(changedTarget);
+    if (e && e.target.identity && t.identity && e.target.identity !== t.identity) {
       if (active(e)) throw new MappingError("Robot identity changed. Verify the original robot.");
       e = undefined;
     }
@@ -206,33 +268,32 @@ export class MappingService {
     return e;
   }
   private save(e: Entry) {
+    if (!this.current(e)) return;
     e.revision++;
-    const path = join(this.options.directory, fingerprint(scopeKey(e.target)) + ".json");
+    const path = this.journal(e);
     writeFileSync(path + ".tmp", JSON.stringify(e), { mode: 0o600 });
     renameSync(path + ".tmp", path);
     const { solutionId, robotId } = e.target;
     this.options.notify?.({ solutionId, robotId, revision: e.revision });
   }
-  private busy(e: Entry) {
+  private otherMappingActive(e: Entry) {
     const keys = this.endpoints(e.target);
-    return (
-      [...keys].some((key) => this.options.lock?.(key)) ||
-      [...this.entries.values()].some(
-        (v) =>
-          v !== e &&
-          active(v) &&
-          (matches(v.target, e.target) ||
-            keys.has(endpoint(v.target)) ||
-            this.endpoints(v.target).has(endpoint(e.target))),
-      )
+    return [...this.entries.values()].some(
+      (v) =>
+        v !== e &&
+        !this.unverified.has(v) &&
+        active(v) &&
+        (matches(v.target, e.target) ||
+          keys.has(endpoint(v.target)) ||
+          this.endpoints(v.target).has(endpoint(e.target))),
     );
   }
   snapshot(t: Target) {
     const e = this.get(t);
     const p = e.probe;
     const exception = p?.state === 4 && e.error === picassoException;
-    const blocked = this.busy(e)
-      ? "Another task or mapping session owns this robot."
+    const blocked = this.otherMappingActive(e)
+      ? "Another mapping session is active for this robot."
       : running(e)
         ? "Operation in progress."
         : e.pending
@@ -282,6 +343,7 @@ export class MappingService {
       solutionId,
       robotId,
       revision: e.revision,
+      endpoint: { address: e.target.address, port: e.target.port },
       phase: e.phase,
       modeId: e.modeId,
       runId: e.runId,
@@ -333,7 +395,9 @@ export class MappingService {
     if (running(e)) return;
     const old = this.inspecting.get(e);
     if (old) return old;
-    const work = this.refresh(e, monitor).finally(() => this.inspecting.delete(e));
+    const work = this.refresh(e, monitor)
+      .then(() => this.assertCurrent(e))
+      .finally(() => this.inspecting.delete(e));
     this.inspecting.set(e, work);
     return work;
   }
@@ -358,8 +422,10 @@ export class MappingService {
       const lightweight = monitor && !e.pending;
       const previous = e.probe;
       let p = await this.options.device.inspect(e.target, e.pending, lightweight);
+      this.assertCurrent(e);
       if (lightweight && openState(p.state)) p = await this.options.device.inspect(e.target);
       else if (lightweight && previous) p.files = previous.files;
+      this.assertCurrent(e);
       this.observe(e, p);
       e.error = undefined;
       if (e.modeId && openState(p.state) && p.pid <= 0)
@@ -406,7 +472,7 @@ export class MappingService {
     } catch (err) {
       e.waiting = err instanceof JobRunning;
       e.error = problem(err);
-      if (monitor) {
+      if (monitor && this.current(e)) {
         const count = this.retry.get(e)?.count ?? 0;
         this.retry.set(e, { count: count + 1, after: Date.now() + [2000, 5000, 10000][Math.min(count, 2)] });
       }
@@ -474,7 +540,9 @@ export class MappingService {
   }
   private async verify(e: Entry, p: Probe) {
     await wait(this.options.stableMs ?? (this.options.mock ? 20 : 2000));
+    this.assertCurrent(e);
     const second = await this.options.device.inspect(e.target);
+    this.assertCurrent(e);
     this.observe(e, second);
     if (second.pid !== p.pid || second.vrs !== p.vrs)
       throw new MappingError("Services changed during verification. Check status.");
@@ -482,6 +550,7 @@ export class MappingService {
     const verified = empty();
     const issue: Entry["issue"] = {};
     for (const k of kinds) {
+      this.assertCurrent(e);
       const file = second.files[k];
       if (!file) issue[k] = "ABSENT";
       else if (!file.bytes || file.bytes > maxBytes[k] || !file.hash) issue[k] = "INVALID";
@@ -619,7 +688,9 @@ export class MappingService {
     }
   }
   async ready(t: Target) {
-    await this.inspecting.get(this.get(t));
+    const e = this.get(t);
+    await this.inspecting.get(e);
+    this.assertCurrent(e);
   }
   submit(t: Target, body: Record<string, unknown>) {
     const e = this.get(t);
@@ -682,6 +753,7 @@ export class MappingService {
     const kind = fileAction(op.action);
     try {
       const p = await this.options.device.inspect(t, undefined, op.action === "stop");
+      this.assertCurrent(e);
       if (p.state === 4 && op.action !== "prepare") this.observe(e, p);
       this.checkState(p);
       if (
@@ -689,15 +761,17 @@ export class MappingService {
         p.vrs !== e.probe?.vrs ||
         ((op.action === "start" || op.action === "stop") && (p.pid <= 0 || p.pid !== e.probe.pid)) ||
         (op.action === "start" && !same(p.files, e.probe.files)) ||
-        this.busy(e)
+        this.otherMappingActive(e)
       )
         throw new MappingError("Device changed. Check status before continuing.");
       if (kind) {
         const stamp = e.verified[kind]!;
         if (!same(p.files[kind], stamp)) throw new MappingError("File changed. Check status.");
-        await receive(kind, stamp, this.path(e.runId!, kind), (part) =>
-          this.options.device.read(t, kind, stamp, part, progress),
-        );
+        await receive(kind, stamp, this.path(e.runId!, kind), async (part) => {
+          await this.options.device.read(t, kind, stamp, part, progress);
+          this.assertCurrent(e);
+        });
+        this.assertCurrent(e);
         e.cache ??= {};
         e.cache[e.runId!] ??= { date: e.started ?? e.stopped ?? Date.now() };
         e.cache[e.runId!][kind] = stamp.hash;
@@ -720,24 +794,28 @@ export class MappingService {
         };
         if (op.action === "start") job.start = { runId: randomUUID(), before: p.files, since: p.now };
         await this.options.device.run(t, job, progress, () => {
-          if (this.busy(e)) throw new BeforeDispatch("Another task started during preflight.");
+          if (!this.current(e) || this.otherMappingActive(e)) throw new BeforeDispatch(changedTarget);
           if (op.action === "stop") e.since = Math.max(e.since ?? 0, p.now);
           e.pending = job;
           op.job = job;
           this.save(e);
         });
+        if (!this.current(e)) return;
         progress("Verifying device and files");
         const result = await this.options.device.inspect(t, job);
+        this.assertCurrent(e);
         this.observe(e, result);
         if (!e.pending) throw new MappingError("Services changed during mapping. Check status.");
         await this.reconcile(e, job, result, false);
       }
       op.step = "Complete";
     } catch (err) {
+      if (!this.current(e)) return;
       op.error = problem(err);
       if (kind) {
         e.verified[kind] = null;
-        e.issue[kind] = "TRANSFER_FAILED";
+        if (op.error === picassoException) e.error = op.error;
+        else e.issue[kind] = "TRANSFER_FAILED";
       } else {
         if (err instanceof BeforeDispatch || !e.pending) {
           e.pending = undefined;
@@ -778,6 +856,7 @@ export class MappingService {
     return join(this.options.directory, run + "." + k);
   }
   file(t: Target, run: string, kind: string) {
+    if (!this.entries.has(scopeKey(t))) throw new MappingError(changedTarget, 410);
     const e = this.get(t);
     if (!idPattern.test(run) || !(kind === "png" || kind === "zip"))
       throw new MappingError("Invalid file.", 422);

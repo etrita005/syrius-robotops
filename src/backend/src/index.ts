@@ -311,18 +311,17 @@ async function main(): Promise<void> {
     directory: config.database.path + (config.runtime.mock ? ".mock-mapping" : ".mapping"),
     device: config.runtime.mock ? new MockDevice() : new SshDevice(verifyVisualizationHost),
     knownRobots: () => robotService.knownRobotEndpoints(),
-    lock: key => navigation.blocksMapping(key) || taskFlowEngine.blocksMapping(key) || robotPowerService.pending.has(key),
     notify: event => sseManager.broadcast("mapping.status", event),
   });
+  await mapping.reconcileTargets(async ({ solutionId, robotId }) => {
+    try {
+      return await robotService.get(solutionId, robotId);
+    } catch (err) {
+      if (err instanceof AppError && err.statusCode === 404) return undefined;
+      throw err;
+    }
+  });
   mapping.monitor();
-  navigation.mappingActive = key => mapping.locked(key);
-  robotPowerService.guard = taskFlowEngine.guardRobotWrite = key => {
-    if (mapping.locked(key)) throw new AppError("MAPPING_ACTIVE", "Exit mapping before changing the robot.", 409);
-  };
-  solutionService.guardRemoval = robotService.guardIdentity = (solutionId, robotId?) => {
-    try { mapping.assertMutable(solutionId, robotId); }
-    catch { throw new AppError("MAPPING_ACTIVE", "Exit mapping before changing the target.", 409); }
-  };
   const mappingTransport = new RobotVisualizationService(robotService, tunnelManager, undefined, undefined, "mapping:");
   const robotVisualizationService = new RobotVisualizationService(
     robotService,
@@ -330,7 +329,11 @@ async function main(): Promise<void> {
     navigation.closePage.bind(navigation),
     navigation.openPage.bind(navigation),
   );
-  robotService.onIdentityChange = (solutionId, robotId) => {
+  robotService.onIdentityChange = (solutionId, robotId, replacement) => {
+    mapping.detach(solutionId, robotId, replacement);
+    void tunnelManager.closeSolution(solutionId, "robot-changed", robotId).catch(() => {
+      log.warn({ solutionId, robotId }, "Robot tunnel cleanup failed");
+    });
     navigation.closeSolution(solutionId, robotId);
     navigation.catalog.cleanup(solutionId, robotId);
   };
@@ -338,6 +341,7 @@ async function main(): Promise<void> {
   taskFlowEngine.setFlowContext({ memStore: memStoreInstance, artifactService });
 
   solutionService.onSolutionRemove((solutionId: string) => {
+    mapping.detach(solutionId);
     navigation.closeSolution(solutionId);
     navigation.catalog.cleanup(solutionId);
     robotService.removeSolutionCache(solutionId);

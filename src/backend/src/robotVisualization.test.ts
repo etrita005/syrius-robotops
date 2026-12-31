@@ -757,6 +757,21 @@ describe("robot_visualization backend", { concurrency: false }, () => {
     assert.equal(manager.getSessionCount(), 0);
   });
 
+  it("TC-RM-BE-066 clears only the edited robot's tunnels and rejects late session creation", async (t) => {
+    const { manager } = createManager(t);
+    const a = await manager.createSession(tunnelInput());
+    const b = await manager.createSession(tunnelInput({ robotId: "robot-2", sshPort: 10054 }));
+    await manager.closeSolution("sol-1", "robot-changed", "robot-1");
+    assert.equal(manager.getSnapshot(a.id), undefined);
+    assert.equal(manager.getSnapshot(b.id)?.state, "READY");
+    const service = new RobotVisualizationService({
+      getRobotInfo: robotLookup(makeRobot({ port: 10053 })),
+      get: robotLookup(makeRobot({ port: 10055 })),
+    }, manager, undefined, undefined, "mapping:");
+    await assert.rejects(service.createSession("sol-1", "robot-1", randomUUID()), SESSION_NOT_FOUND);
+    assert.equal(manager.getSessionCount(), 1);
+  });
+
   for (const [field, changes] of [["address", { address: "192.0.2.111" }], ["SSH port", { port: 22 }]] as const) {
     it(`invalidates the old tunnel on heartbeat when the robot's ${field} changes`, async (t) => {
       const { manager, sshClients, servers } = createManager(t);

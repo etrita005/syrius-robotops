@@ -74,6 +74,7 @@ const scenes = [
   "marker",
   "idle",
   "observing",
+  "target_changed",
 ] as const;
 type Scene = (typeof scenes)[number];
 const robots = ["AGV-02", "AGV-03", "AGV-04", "AGV-05", "AGV-06", "AGV-07", "AGV-08", "AGV-09"];
@@ -325,6 +326,17 @@ const incidents: Partial<Record<Scene, [string, string]>> = {
 };
 
 function Mapping({ scene }: { scene: Scene }) {
+  if (scene === "target_changed")
+    return (
+      <div className="row title">
+        <h1>Robot mapping</h1>
+        <span role="alert">Robot changed or removed. Reopen mapping from the robot list.</span>
+        <span className="space" />
+        <button className="back-to-robots">
+          Back to Robots <ArrowLeft size={16} />
+        </button>
+      </div>
+    );
   const idle = scene === "idle";
   const observing = scene === "observing";
   const empty = ["idle", "prepare", "preparing", "ready", "starting", "prepare_failed", "exception"].includes(
@@ -489,7 +501,7 @@ const confirmations = {
     "Prepare AGV-02 for mapping?",
     "Prepare mapping",
     "Stop VRS and release old localization sessions over gRPC. Services restart only if recovery is needed, which may take several minutes.",
-    "I verified the robot is stationary and free of other tasks.",
+    "I verified the robot is stationary and no work will interfere.",
   ],
   confirm_end: [
     "End mapping and save?",
@@ -500,7 +512,7 @@ const confirmations = {
   restore: [
     "Exit and restore services?",
     "Exit & restore services",
-    "VRS was running before mapping. Studio will start it and verify its status. Studio will not resume navigation.",
+    "Studio will restart VRS and verify its status. Other tasks remain available. Navigation is not resumed.",
     "I verified that AGV-02 is idle and ready for service.",
   ],
   next_run: [
@@ -603,7 +615,7 @@ function Dialog({ scene }: { scene: Scene }) {
           <div className="notice">
             <InformationFilled size={18} />
             {scene === "prepare"
-              ? "Studio will upload the verified ARM64 toolkit if needed."
+              ? "Other tasks remain available. Avoid conflicting operations."
               : scene === "next_run"
                 ? "Run 02   ·   sketch.zip   ·   48.0 MB"
                 : scene === "restore"

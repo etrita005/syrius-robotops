@@ -3,6 +3,7 @@ import { ConnectionManager } from "../robot-visualization/state/connectionManage
 import { StatsStore } from "../robot-visualization/state/statsStore";
 import { LatestDataStore } from "../robot-visualization/state/latestDataStore";
 import { createPageInstanceId } from "../robot-visualization/hooks/useVisualizationConnection";
+import { ApiError } from "../../../api/client";
 import { subscribeSseEvents } from "../../../api/sseClient";
 import { layers, Scene, subscriptions } from "./scene";
 
@@ -22,6 +23,7 @@ export interface Status {
   solutionId: string;
   robotId: string;
   revision: number;
+  endpoint: { address: string; port: number };
   modeId?: string;
   runId?: string;
   round: number;
@@ -62,11 +64,21 @@ export async function request<T>(url: string, body?: object, keepalive = false):
         }
       : { cache: "no-store" },
   );
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || "Could not connect to Studio.");
+  if (!r.ok)
+    throw new ApiError(
+      (await r.json().catch(() => ({}))).message || "Could not connect to Studio.",
+      r.status,
+    );
   return r.status === 204 ? (undefined as T) : await r.json();
 }
 
-export function useMonitor(base: string, scene: Scene, filtered: boolean, runId?: string) {
+export function useMonitor(
+  base: string,
+  scene: Scene,
+  filtered: boolean,
+  checkTarget: (address: string, port: number) => boolean,
+  runId?: string,
+) {
   const [session, setSession] = useState<Session>();
   const [ws, setWs] = useState("Connecting");
   const [attempt, setAttempt] = useState(0);
@@ -107,6 +119,7 @@ export function useMonitor(base: string, scene: Scene, filtered: boolean, runId?
     request<Session>(base + "/session", page)
       .then((info) => {
         if (closed) return;
+        if (!checkTarget(info.robot.address, info.robot.sshPort)) return close();
         setSession(info);
         if (info.sessionId)
           heartbeat = window.setInterval(async () => {
@@ -129,15 +142,16 @@ export function useMonitor(base: string, scene: Scene, filtered: boolean, runId?
       window.clearTimeout(retry);
       window.removeEventListener("pagehide", close);
     };
-  }, [attempt, base, scene, filtered, runId]);
+  }, [attempt, base, scene, filtered, checkTarget, runId]);
   return { session, ws, reconnect: () => setAttempt((n) => n + 1) };
 }
 
-export function useControl(base: string) {
+export function useControl(base: string, checkTarget: (address?: string, port?: number) => boolean) {
   const [state, setState] = useState<Status>();
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(true);
   function accept(s: Status) {
+    if (!checkTarget(s.endpoint?.address, s.endpoint?.port)) return;
     setState((prev) => (prev && prev.revision > s.revision ? prev : s));
     setError("");
   }
@@ -151,6 +165,7 @@ export function useControl(base: string) {
         ),
       );
     } catch (err) {
+      if (err instanceof ApiError && err.status === 404) checkTarget();
       setError((err as Error).message);
     } finally {
       if (inspect) setChecking(false);
@@ -166,11 +181,11 @@ export function useControl(base: string) {
       )
         void refresh();
     });
-  }, [base]);
+  }, [base, checkTarget]);
   useEffect(() => {
     const timer = setInterval(() => void refresh(), busy ? 500 : 3000);
     return () => clearInterval(timer);
-  }, [base, busy]);
+  }, [base, busy, checkTarget]);
   async function act(action: Action, expected: Status) {
     const result = await request<{ operationId: string; snapshot: Status }>(base + "/operations", {
       requestId: uid(),

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { ObjectStore } from "./objectStore.js";
 import {
   StoredRobotData,
@@ -163,9 +164,15 @@ export class RobotCacheEventHandler implements CacheEventHandler, ISseManagerEve
       return;
     }
 
+    const key = buildRobotInfoKey(solutionId, robotId);
     const swKey = buildRobotSoftwareInfoKey(solutionId, robotId);
+    const current = () => this.memStore.getCacheDetail(entry.key)?.context === entry.context;
+    const finish = () => {
+      if (current()) store.clearRefreshing(entry.key);
+    };
 
     this.getRobotAddress(solutionId, robotId).then((robotAddr) => {
+      if (!current()) return;
       if (!robotAddr) {
         logger.warn({ key: entry.key }, "Robot not found");
         store.clearRefreshing(entry.key);
@@ -207,7 +214,8 @@ export class RobotCacheEventHandler implements CacheEventHandler, ISseManagerEve
               name: "UpdateRobotBasicInfoTask",
               params: {
                 robotInfo: "robotInfo",
-                cacheKey: { value: entry.key },
+                cacheKey: { value: key },
+                cacheGeneration: { value: this.memStore.getCacheDetail(key)?.context.generation },
               },
             },
           },
@@ -218,6 +226,7 @@ export class RobotCacheEventHandler implements CacheEventHandler, ISseManagerEve
               params: {
                 softwareInfo: "softwareInfo",
                 cacheKey: { value: swKey },
+                cacheGeneration: { value: this.memStore.getCacheDetail(swKey)?.context.generation },
               },
             },
           },
@@ -229,10 +238,10 @@ export class RobotCacheEventHandler implements CacheEventHandler, ISseManagerEve
         .catch((err: unknown) => {
           logger.error({ key: entry.key, err: err instanceof Error ? err.message : String(err) }, "Failed to create refresh flow");
         })
-        .finally(() => store.clearRefreshing(entry.key));
+        .finally(finish);
     }).catch((err: unknown) => {
       logger.error({ key: entry.key, err: err instanceof Error ? err.message : String(err) }, "Error getting robot address");
-      store.clearRefreshing(entry.key);
+      finish();
     });
   }
 }
@@ -343,6 +352,7 @@ export class RobotService {
         retainOnExpire: true,
       }, {
         properties: { solutionId, robotId: robot.id },
+        context: { generation: randomUUID() },
       });
     }
 
@@ -353,6 +363,7 @@ export class RobotService {
         retainOnExpire: true,
       }, {
         properties: { solutionId, robotId: robot.id, software: true },
+        context: { generation: randomUUID() },
       });
     }
   }
@@ -459,8 +470,7 @@ export class RobotService {
     }
   }
 
-  guardIdentity?: (solutionId: string, robotId: string) => void;
-  onIdentityChange?: (solutionId: string, robotId: string) => void;
+  onIdentityChange?: (solutionId: string, robotId: string, replacement?: Pick<StoredRobotData, "address" | "port">) => void;
 
   async update(
     solutionId: string,
@@ -517,14 +527,11 @@ export class RobotService {
       updatedAt: new Date().toISOString(),
     };
 
-    if (current.address !== updated.address || current.port !== updated.port) this.guardIdentity?.(solutionId, robotId);
     await this.obs.putJson(`v1/solutions/${solutionId}/robots/${robotId}`, updated);
 
     existingRobots.set(robotId, updated);
-    if (current.address !== updated.address || current.port !== updated.port) this.onIdentityChange?.(solutionId, robotId);
-
-    const addressChanged = resolvedPatch.address !== undefined || resolvedPatch.port !== undefined;
-    if (addressChanged) {
+    if (current.address !== updated.address || current.port !== updated.port) {
+      this.onIdentityChange?.(solutionId, robotId, { address: updated.address, port: updated.port });
       const oldKey = buildRobotInfoKey(solutionId, robotId);
       const oldSwKey = buildRobotSoftwareInfoKey(solutionId, robotId);
       this.memStore.deleteCache(oldKey);
@@ -548,7 +555,6 @@ export class RobotService {
       throw new RobotNotFoundError(robotId);
     }
 
-    this.guardIdentity?.(solutionId, robotId);
     await this.obs.deletePath(`v1/solutions/${solutionId}/robots/${robotId}`);
 
     this.solutionRobots.get(solutionId)?.delete(robotId);

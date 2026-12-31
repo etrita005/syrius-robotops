@@ -28,7 +28,6 @@ import {
   type Job,
   type Progress,
   BeforeDispatch,
-  endpoint,
   fresh,
 } from "./services/mapping/model.js";
 import { MockDevice, mapFixture } from "./services/mapping/mock.js";
@@ -142,17 +141,190 @@ describe("Robot mapping", () => {
     const alias = { ...t, solutionId: "another" };
     await service.inspect(alias);
     assert.deepEqual(service.snapshot(alias).allowedActions, []);
-    assert.throws(() => service.assertMutable("site"));
     assert.throws(() => service.snapshot({ ...t, address: "192.0.2.22" }));
-    assert.ok(service.locked(endpoint(t)));
-    assert.ok(!service.locked(endpoint({ ...t, port: 10053 })));
+    assert.match(service.snapshot(alias).error!, /Another mapping session/);
+    assert.equal(service.snapshot(t).phase, "Ready");
     assert.deepEqual(device.calls, ["prepare"]);
   });
-  it("TC-RM-BE-007 refuses a concurrent robot write", async (test) => {
-    const { options } = await fixture(test);
-    const service = new MappingService({ ...options, lock: () => true });
+  it("TC-RM-BE-007 replaces a changed endpoint without inheriting operations or VRS recovery", async (test) => {
+    const { service, device, options, request, run } = await fixture(test);
+    const old = request("prepare");
+    await run("prepare");
+    const start = request("start");
+    const next = { ...t, port: 10053 };
+    service.detach(t.solutionId, t.robotId, { address: next.address, port: next.port });
+    await service.inspect(next);
+    assert.throws(() => service.submit(next, old), /State changed/);
+    assert.throws(() => service.submit(next, start), /State changed/);
+    const restart = new MappingService(options);
+    await restart.inspect(next);
+    const fresh = restart.snapshot(next);
+    assert.equal(fresh.phase, "Idle");
+    assert.equal(fresh.modeId, undefined);
+    assert.equal(fresh.services.original, undefined);
+    assert.deepEqual(fresh.allowedActions, ["prepare"]);
+    assert.deepEqual(device.calls, ["prepare"]);
+    assert.equal(device.current(t).vrs, "inactive");
+  });
+  it("TC-RM-BE-007 detaches before dispatch and ignores late results after deletion", async (test) => {
+    const { device, options, request, service } = await fixture(test);
+    const other = { ...t, solutionId: "another", address: "192.0.2.99" };
+    await service.inspect(other);
+    let attempted = false;
+    device.run = async (_target, _job, _progress, dispatch) => {
+      service.detach(t.solutionId);
+      assert.throws(dispatch, BeforeDispatch);
+      attempted = true;
+    };
+    service.submit(t, request("prepare"));
+    await wait(0);
+    assert.ok(attempted);
+    assert.equal(readdirSync(options.directory).length, 1);
+    assert.deepEqual(service.snapshot(other).allowedActions, ["prepare"]);
+    const checking = service.inspect(other);
+    const ready = service.ready(other);
+    service.detach(other.solutionId, other.robotId);
+    await Promise.all([assert.rejects(checking, /target changed/), assert.rejects(ready, /target changed/)]);
+    assert.deepEqual(readdirSync(options.directory), []);
+    assert.equal(new MappingService(options).snapshot(t).modeId, undefined);
+  });
+  it("TC-RM-BE-007 never resurrects a deleted journal after a dispatched command completes", async (test) => {
+    const { device, options, request, service } = await fixture(test);
+    let completed = false;
+    device.run = async (_target, _job, _progress, dispatch) => {
+      dispatch();
+      service.detach(t.solutionId, t.robotId);
+      completed = true;
+    };
+    service.submit(t, request("prepare"));
+    await wait(0);
+    assert.ok(completed);
+    assert.deepEqual(readdirSync(options.directory), []);
+  });
+  it("TC-RM-BE-061 discards late registration reads and confirmations from a removed registration", async (test) => {
+    const { service, device, request, options } = await fixture(test);
+    const old = request("prepare");
+    let inspections = 0;
+    const inspect = device.inspect.bind(device);
+    device.inspect = async (...args) => {
+      inspections++;
+      return inspect(...args);
+    };
+    for (const change of ["remove", "edit"]) {
+      const app = new Hono();
+      const registered = { ...t, id: t.robotId };
+      const robots = {
+        getRobotInfo: async () => {
+          service.detach(
+            t.solutionId,
+            t.robotId,
+            change === "edit" ? { address: t.address, port: 10053 } : undefined,
+          );
+          return registered;
+        },
+      } as unknown as Parameters<typeof mappingRoutes>[1];
+      app.route("/api/solutions/:solutionId/robots", mappingRoutes(service, robots));
+      const response = await app.request("http://localhost/api/solutions/site/robots/a/mapping/inspect", {
+        method: "POST",
+      });
+      assert.equal(response.status, 409);
+      assert.match((await response.json()).message, /target changed/);
+      assert.equal(inspections, change === "remove" ? 0 : 1);
+      if (change === "remove") {
+        assert.deepEqual(readdirSync(options.directory), []);
+        await service.inspect(t);
+        assert.throws(() => service.submit(t, old), /State changed/);
+      } else {
+        assert.throws(() => service.snapshot(t), /target changed/);
+        assert.equal(service.snapshot({ ...t, port: 10053 }).modeId, undefined);
+      }
+    }
+    assert.deepEqual(device.calls, []);
+  });
+  it("TC-RM-BE-062 checks registrations before resuming stale or interrupted journals", async (test) => {
+    for (const change of ["remove", "edit", "same", "unavailable"]) {
+      const { service, device, run, options } = await fixture(test);
+      await run("prepare");
+      const before = await run("start");
+      service.close();
+      const restarted = new MappingService(options);
+      const next = { ...t, address: "192.0.2.166" };
+      let checks = 0;
+      const inspect = device.inspect.bind(device);
+      device.inspect = async (...args) => {
+        checks++;
+        return inspect(...args);
+      };
+      await restarted.reconcileTargets(async () => {
+        if (change === "unavailable") throw new Error("Temporary storage issue");
+        return change === "edit" ? next : change === "remove" ? undefined : t;
+      });
+      assert.equal(checks, 0);
+      if (change === "remove") {
+        assert.deepEqual(readdirSync(options.directory), []);
+      } else if (change === "edit") {
+        await restarted.inspect(next);
+        assert.equal(restarted.snapshot(next).modeId, undefined);
+        assert.deepEqual(restarted.snapshot(next).allowedActions, ["prepare"]);
+      } else {
+        await restarted.inspect(t);
+        assert.equal(restarted.snapshot(t).runId, before.runId);
+        assert.deepEqual(restarted.snapshot(t).allowedActions, ["stop"]);
+      }
+      assert.deepEqual(device.calls, ["prepare", "start"]);
+    }
+  });
+  it("TC-RM-BE-063 stops monitoring and file checks when detached mid-read", async (test) => {
+    for (const phase of ["monitor", "verify"]) {
+      const { device, service, options, run } = await fixture(test);
+      await run("prepare");
+      await run("start");
+      if (phase === "verify") await run("stop");
+      device.current(t).state = 2;
+      const inspect = device.inspect.bind(device);
+      let checks = 0;
+      device.inspect = async (...args) => {
+        checks++;
+        const snapshot = await inspect(...args);
+        service.detach(t.solutionId);
+        return snapshot;
+      };
+      await assert.rejects(service.inspect(t, phase === "monitor"), /target changed/);
+      assert.equal(checks, 1);
+      assert.deepEqual(readdirSync(options.directory), []);
+    }
+  });
+  it("TC-RM-BE-064 never publishes a transfer completed after deletion", async (test) => {
+    const { service, device, request, run, options } = await fixture(test);
+    await run("prepare");
+    await run("start");
+    await run("stop");
+    const read = device.read.bind(device);
+    let written = false;
+    device.read = async (...args) => {
+      await read(...args);
+      service.detach(t.solutionId);
+      written = true;
+    };
+    service.submit(t, request("download"));
+    for (let i = 0; i < 100 && (!written || readdirSync(options.directory).length); i++) await wait(5);
+    assert.ok(written);
+    assert.deepEqual(readdirSync(options.directory), []);
+  });
+  it("TC-RM-BE-065 preserves state 4 recovery when another operation changes Picasso before export", async (test) => {
+    const { device, run, service, status } = await fixture(test);
+    await run("prepare");
+    await run("start");
+    await run("stop");
+    device.current(t).state = 4;
+    await run("download");
+    assert.match(status().error!, /Picasso exception/);
+    assert.deepEqual(status().allowedActions, ["prepare"]);
+    assert.equal(status().runId, undefined);
+    await run("prepare");
     await service.inspect(t);
-    assert.deepEqual(service.snapshot(t).allowedActions, []);
+    assert.equal((await run("restore")).services.vrs, "active");
+    assert.deepEqual(device.calls, ["prepare", "start", "stop", "prepare", "restore"]);
   });
   it("TC-RM-BE-009/010 validates the bundled allowlist and original ARM64 utility", () => {
     const files = toolsBundle();
@@ -176,7 +348,7 @@ describe("Robot mapping", () => {
   });
   for (const original of ["active", "inactive"])
     it("TC-RM-BE-014/020 two rounds retain the " + original + " baseline", async (test) => {
-      const { service, run, request, device } = await fixture(test, original);
+      const { run, request, device, status } = await fixture(test, original);
       const first = await run("prepare");
       const start = await run("start");
       assert.equal(start.phase, "Mapping");
@@ -191,7 +363,7 @@ describe("Robot mapping", () => {
       await run("stop");
       assert.equal(device.current(t).vrs, "inactive");
       assert.equal((await run("restore")).services.vrs, original);
-      assert.equal(service.locked(endpoint(t)), false);
+      assert.equal(status().modeId, undefined);
     });
   it("TC-RM-BE-015/028 never reports success on state 4 or leaks errors", async (test) => {
     const { device, run, service, status } = await fixture(test);
@@ -858,7 +1030,7 @@ it("TC-RM-BE-016/017 a restart during upload cannot create an unissued pending j
   await finish(service.submit(t, request("prepare")));
   await restart.inspect(t);
   assert.deepEqual(restart.snapshot(t).allowedActions, ["prepare"]);
-  assert.equal(restart.locked(endpoint(t)), false);
+  assert.equal(restart.snapshot(t).modeId, undefined);
 });
 
 it("TC-RM-BE-015/017 requires positive start evidence and keeps the same run after restart", async (test) => {
@@ -989,30 +1161,29 @@ it("TC-RM-BE-020/021 rechecks perception before releasing the original service b
   assert.equal((await run("restore")).services.vrs, "active");
 });
 
-it("TC-RM-BE-006/007 locks known ThingId aliases in both directions without merging ports", async (test) => {
+it("TC-RM-BE-006 prevents duplicate mapping via ThingId aliases without merging unrelated ports", async (test) => {
   const { options } = await fixture(test);
   const primary = { ...t, identity: "alpha2-1" };
   const alias = { ...t, address: "robot.local", port: 10053 };
-  let blocked = true;
   const service = new MappingService({
     ...options,
     knownRobots: () => [{ ...alias, thingsId: primary.identity }],
-    lock: (key) => blocked && key === endpoint(alias),
   });
   await service.inspect(primary);
-  assert.deepEqual(service.snapshot(primary).allowedActions, []);
-  blocked = false;
+  assert.deepEqual(service.snapshot(primary).allowedActions, ["prepare"]);
   const id = service.submit(primary, {
     requestId: randomUUID(),
     action: "prepare",
     confirmed: true,
     expectedRevision: service.snapshot(primary).revision,
   });
-  assert.ok(service.locked(endpoint(alias)));
-  assert.equal(service.locked(endpoint({ ...alias, port: 10054 })), false);
-  while (!service.operation(primary, id).finished) await wait(5);
-  assert.ok(service.locked(endpoint(alias)));
   const other = { ...alias, robotId: "other" };
+  const separate = { ...alias, port: 10054, robotId: "separate" };
+  await service.inspect(other);
+  assert.deepEqual(service.snapshot(other).allowedActions, []);
+  await service.inspect(separate);
+  assert.deepEqual(service.snapshot(separate).allowedActions, ["prepare"]);
+  while (!service.operation(primary, id).finished) await wait(5);
   await service.inspect(other);
   assert.deepEqual(service.snapshot(other).allowedActions, []);
 });
@@ -1197,7 +1368,6 @@ it("TC-RM-BE-040 ignores legacy journals when Picasso is idle and VRS is already
   assert.equal(fresh.artifacts.zip.state, "ABSENT");
   assert.equal(fresh.history, true);
   assert.deepEqual(fresh.allowedActions, ["prepare"]);
-  assert.equal(restarted.locked(endpoint(t)), false);
   assert.throws(() => restarted.submit(t, stale));
   assert.equal(restarted.file(t, saved.runId!, "zip").path, path);
   assert.doesNotMatch(
@@ -1514,8 +1684,8 @@ it("TC-RM-BE-055 only explicit prepare can recover state 4 and retain the origin
   }
 });
 
-it("TC-RM-BE-056 stale state 4 never overrides connection, lock, service or active mapping checks", async (test) => {
-  const { service, device, status, request, run, options } = await fixture(test);
+it("TC-RM-BE-056 stale state 4 never overrides connection, service or active mapping checks", async (test) => {
+  const { service, device, status, request, run } = await fixture(test);
   const p = device.current(t);
   p.state = 4;
   await service.inspect(t);
@@ -1532,10 +1702,7 @@ it("TC-RM-BE-056 stale state 4 never overrides connection, lock, service or acti
   assert.deepEqual(status().allowedActions, []);
   p.vrs = "active";
   await service.inspect(t);
-  const locked = new MappingService({ ...options, lock: () => true });
-  await locked.inspect(t);
-  assert.deepEqual(locked.snapshot(t).allowedActions, []);
-  locked.close();
+  assert.deepEqual(status().allowedActions, ["prepare"]);
   p.state = 1;
   assert.match((await run("prepare")).error!, /changed/);
   await service.inspect(t);

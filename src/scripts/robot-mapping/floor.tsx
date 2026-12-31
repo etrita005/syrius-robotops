@@ -103,6 +103,7 @@ export function Floor({ mode }: { mode: "live" | "measure" | "frozen" | "png" })
   const png = mode === "png";
   const obstacles = png ? "preview-walls" : "live-walls";
   const dynamic = mode === "live" || mode === "measure";
+  const angle = mode === "measure" ? 10 : 0;
   const wall = png ? "#080808" : "#202b37";
   return (
     <svg className="floor" viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg">
@@ -137,98 +138,102 @@ export function Floor({ mode }: { mode: "live" | "measure" | "frozen" | "png" })
           <path d={noise} stroke={wall} strokeWidth="1.6" opacity=".68" />
         </g>
       </defs>
-      <rect x="-2000" y="-2000" width="4960" height="4600" fill={png ? "#969696" : "url(#major)"} />
-      <path
-        d="M80 75H875V262L913 280L914 306L878 328V494H705V523H171V469H81Z"
-        fill={png ? "white" : "#e6eaf0"}
-      />
-      <use href={`#${obstacles}`} />
-      {!png && (
-        <>
-          <g clipPath="url(#local)">
-            <path
-              d="M331 326L357 205L379 171L366 103H570L593 143L631 101H742L692 214L768 273V385L704 433L677 397L605 512H448L411 468L374 500L345 411Z"
-              fill="#30d5cf"
-              opacity=".22"
-            />
-            <use href={`#${obstacles}`} />
-          </g>
-          <rect
-            x="343"
-            y="108"
-            width="400"
-            height="400"
-            stroke="#007d79"
-            strokeWidth="1.8"
-            fill="none"
-            strokeDasharray="7 5"
-          />
-          <path d="M343 108h95v23h-95Z" fill="#006b68" />
-          <text x="354" y="124" fontSize="13" fill="white">
-            Local map
-          </text>
-          <path d="M0 0H960V600H0Z" fill="url(#grid)" opacity=".46" />
-        </>
-      )}
-      {mode === "measure" && (
+      <g transform={angle ? `rotate(${angle} 480 300)` : undefined}>
+        <rect x="-2000" y="-2000" width="4960" height="4600" fill={png ? "#969696" : "url(#major)"} />
         <path
-          d="M189 309Q233 298 263 308L359 310Q370 310 370 332L371 446Q371 482 407 482H459Q485 482 485 450L481 279Q481 258 501 272L543 308"
-          stroke="#6929c4"
-          fill="none"
-          strokeWidth="3"
-          strokeDasharray="6 4"
+          d="M80 75H875V262L913 280L914 306L878 328V494H705V523H171V469H81Z"
+          fill={png ? "white" : "#e6eaf0"}
         />
-      )}
-      {dynamic && (
-        <>
-          <path d={hits} stroke="white" strokeWidth="5.4" strokeLinecap="round" />
-          <path d={hits} stroke="#ed4205" strokeWidth="3.9" strokeLinecap="round" />
-          {markers.map(([x, y, angle]) => (
-            <g key={x} transform={`translate(${x} ${y}) rotate(${angle})`}>
-              <circle r="11" fill="white" stroke="#647481" strokeWidth=".7" />
-              <path d="M0 0H17" stroke="#da1e28" strokeWidth="3" />
-              <path d="M0 0V-17" stroke="#198038" strokeWidth="3" />
-              <path d="M-4 0H4M0-4V4" stroke="#0043ce" strokeWidth="3" />
+        <use href={`#${obstacles}`} />
+        {!png && (
+          <>
+            <g clipPath="url(#local)">
+              <path
+                d="M331 326L357 205L379 171L366 103H570L593 143L631 101H742L692 214L768 273V385L704 433L677 397L605 512H448L411 468L374 500L345 411Z"
+                fill="#30d5cf"
+                opacity=".22"
+              />
+              <use href={`#${obstacles}`} />
             </g>
-          ))}
-          <g transform="translate(543 308) rotate(-32)">
-            <circle r="29" fill="#0f62fe" opacity=".16" />
-            <circle r="20" fill="white" stroke="#0043ce" strokeWidth="2" />
-            <circle r="17" fill="#0f62fe" />
-            <path d="M-10 -10L14 0L-10 10L-5 0Z" fill="white" />
+            <rect
+              x="343"
+              y="108"
+              width="400"
+              height="400"
+              stroke="#007d79"
+              strokeWidth="1.8"
+              fill="none"
+              strokeDasharray="7 5"
+            />
+            <path d="M343 108h95v23h-95Z" fill="#006b68" />
+            <text x="354" y="124" fontSize="13" fill="white">
+              Local map
+            </text>
+            <path d="M0 0H960V600H0Z" fill="url(#grid)" opacity=".46" />
+          </>
+        )}
+        {mode === "measure" && (
+          <path
+            d="M189 309Q233 298 263 308L359 310Q370 310 370 332L371 446Q371 482 407 482H459Q485 482 485 450L481 279Q481 258 501 272L543 308"
+            stroke="#6929c4"
+            fill="none"
+            strokeWidth="3"
+            strokeDasharray="6 4"
+          />
+        )}
+        {dynamic && (
+          <>
+            <path d={hits} stroke="white" strokeWidth="5.4" strokeLinecap="round" />
+            <path d={hits} stroke="#ed4205" strokeWidth="3.9" strokeLinecap="round" />
+            {markers.map(([x, y, angle]) => (
+              <g key={x} transform={`translate(${x} ${y}) rotate(${angle})`}>
+                <circle r="11" fill="white" stroke="#647481" strokeWidth=".7" />
+                <path d="M0 0H17" stroke="#da1e28" strokeWidth="3" />
+                <path d="M0 0V-17" stroke="#198038" strokeWidth="3" />
+                <path d="M-4 0H4M0-4V4" stroke="#0043ce" strokeWidth="3" />
+              </g>
+            ))}
+            <g transform="translate(543 308) rotate(-32)">
+              <circle r="29" fill="#0f62fe" opacity=".16" />
+              <circle r="20" fill="white" stroke="#0043ce" strokeWidth="2" />
+              <circle r="17" fill="#0f62fe" />
+              <path d="M-10 -10L14 0L-10 10L-5 0Z" fill="white" />
+            </g>
+          </>
+        )}
+        {mode === "measure" && (
+          <g>
+            <path d="M346 348L466 258" stroke="#1c2431" strokeWidth="5" />
+            <path d="M346 348L466 258" stroke="#fddc69" strokeWidth="3" />
+            {[
+              [346, 348],
+              [466, 258],
+            ].map(([x, y], i) => (
+              <g key={x}>
+                <circle cx={x} cy={y} r="6" fill="#fddc69" stroke="#161616" strokeWidth="2" />
+                <text x={x - 22} y={y + 5} fill="#161616" fontWeight="600" fontSize="16">
+                  {i ? "B" : "A"}
+                </text>
+              </g>
+            ))}
+            <rect x="366" y="284" width="80" height="29" fill="#161616" />
+            <text x="406" y="304" fill="#fddc69" textAnchor="middle" fontSize="15" fontWeight="600">
+              6.00 m
+            </text>
           </g>
-        </>
-      )}
-      {mode === "measure" && (
-        <g>
-          <path d="M346 348L466 258" stroke="#1c2431" strokeWidth="5" />
-          <path d="M346 348L466 258" stroke="#fddc69" strokeWidth="3" />
-          {[
-            [346, 348],
-            [466, 258],
-          ].map(([x, y], i) => (
-            <g key={x}>
-              <circle cx={x} cy={y} r="6" fill="#fddc69" stroke="#161616" strokeWidth="2" />
-              <text x={x - 22} y={y + 5} fill="#161616" fontWeight="600" fontSize="16">
-                {i ? "B" : "A"}
-              </text>
-            </g>
-          ))}
-          <rect x="366" y="284" width="80" height="29" fill="#161616" />
-          <text x="406" y="304" fill="#fddc69" textAnchor="middle" fontSize="15" fontWeight="600">
-            6.00 m
-          </text>
-        </g>
-      )}
+        )}
+      </g>
       {!png && (
         <g fill="white" fontSize="13">
-          <path d="M36 555H69M36 555V522" fill="none" stroke="#e0e0e0" strokeWidth="1.6" />
-          <text x="75" y="560">
-            X
-          </text>
-          <text x="32" y="516">
-            Y
-          </text>
+          <g transform={angle ? `rotate(${angle} 36 555)` : undefined}>
+            <path d="M36 555H69M36 555V522" fill="none" stroke="#e0e0e0" strokeWidth="1.6" />
+            <text x="75" y="560">
+              X
+            </text>
+            <text x="32" y="516">
+              Y
+            </text>
+          </g>
           <path d="M851 548V556H901V548" fill="none" stroke="white" strokeWidth="2" />
           <text x="864" y="544">
             2 m

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Modal } from "@carbon/react";
 import { Download, Image, Layers, PlayFilled, StopFilled, Tools, Renew } from "@carbon/react/icons";
 import { BackToRobotsButton } from "../BackToRobotsButton";
@@ -10,6 +10,8 @@ import { useRobotVisualizationRobot } from "../../../hooks/useRobotVisualization
 import type { RobotWithBasicInfoResponse } from "../../../types/robot.js";
 import "./mapping.css";
 
+const leaveMessage =
+  "Other tasks remain available. Leaving this page keeps mapping work running and does not restore VRS. Save your results and restore services before changing the address or port, or deleting the robot or solution.";
 const labels = {
   prepare: "Prepare mapping",
   start: "Start mapping",
@@ -107,7 +109,18 @@ type PointOfDrag = { x: number; y: number };
 
 export default function MappingPage(props: Props) {
   const context = useRobotVisualizationRobot(props.solutionId, props.robotId);
-  if (context.loading || !context.robot || context.error) {
+  const [changed, setChanged] = useState(false);
+  const address = context.robot?.address;
+  const port = context.robot?.port;
+  const checkTarget = useCallback(
+    (host?: string, sshPort?: number) => {
+      if (host === address && sshPort === port) return true;
+      setChanged(true);
+      return false;
+    },
+    [address, port],
+  );
+  if (changed || context.loading || !context.robot || context.error) {
     return (
       <header className="rm-heading">
         <h1>Robot mapping</h1>
@@ -115,24 +128,32 @@ export default function MappingPage(props: Props) {
           <span role="status">Loading robot…</span>
         ) : (
           <span role="alert">
-            {context.error?.replace("Reopen visualization", "Reopen mapping") ?? "Robot unavailable."}
+            {changed
+              ? "Robot changed or removed. Reopen mapping from the robot list."
+              : (context.error?.replace("Reopen visualization", "Reopen mapping") ?? "Robot unavailable.")}
           </span>
         )}
         <BackToRobotsButton testId="robot-mapping-back" onBack={props.onBack} />
       </header>
     );
   }
-  return <Workspace {...props} info={context.robot} />;
+  return <Workspace {...props} info={context.robot} checkTarget={checkTarget} />;
 }
 
-function Workspace({ solutionId, robotId, onBack, info }: Props & { info: RobotWithBasicInfoResponse }) {
+function Workspace({
+  solutionId,
+  robotId,
+  onBack,
+  info,
+  checkTarget,
+}: Props & { info: RobotWithBasicInfoResponse; checkTarget: (address?: string, port?: number) => boolean }) {
   const base = `/api/solutions/${solutionId}/robots/${robotId}/mapping`;
   const [scene] = useState(() => new Scene());
   const [opts, options] = useState(defaults);
   const [filtered, setFiltered] = useState(false);
-  const { state: s, busy, checking, act, refresh, error } = useControl(base);
+  const { state: s, busy, checking, act, refresh, error } = useControl(base, checkTarget);
   const stream = s?.observingExternal ? "external" : s?.runId;
-  const { session, ws, reconnect } = useMonitor(base, scene, filtered, stream);
+  const { session, ws, reconnect } = useMonitor(base, scene, filtered, checkTarget, stream);
   const [confirm, ask] = useState<{ action: Action | "back"; snapshot: Status }>();
   const [sending, send] = useState<Action>();
   const [hidden, hide] = useState(false);
@@ -191,9 +212,7 @@ function Workspace({ solutionId, robotId, onBack, info }: Props & { info: RobotW
         e.target.closest(
           ".solution-workspace-nav button,.cds--header__nav a,.solution-workspace-banner button",
         ) &&
-        !window.confirm(
-          "Leave mapping? Collection and background operations continue. VRS will not be restored.",
-        )
+        !window.confirm(`Leave mapping? ${leaveMessage}`)
       ) {
         e.preventDefault();
         e.stopPropagation();
@@ -258,14 +277,14 @@ function Workspace({ solutionId, robotId, onBack, info }: Props & { info: RobotW
   const risk = q === "start" && confirm && (confirm.snapshot.history || confirm.snapshot.phase === "Results");
   const details =
     q === "back"
-      ? "Collection and background work continue. Keep any unsaved results and return here to restore VRS."
+      ? leaveMessage
       : q === "prepare" && confirm
-        ? `Confirm the robot is stationary and has no other operator or scheduled work. Studio will stop VRS (currently ${confirm.snapshot.services.vrs}) and release old localization sessions over gRPC. ${confirm.snapshot.observedState === 4 ? "Picasso will restart to recover from state 4. " : ""}Services restart only if recovery is needed, which may take several minutes. ${confirm.snapshot.history ? "Previous results exist. Preserve them before starting." : ""}`
+        ? `Other tasks remain available during mapping. Confirm the robot is stationary and no other operator or task will interfere. Studio will stop VRS (currently ${confirm.snapshot.services.vrs}) and release old localization sessions over gRPC. ${confirm.snapshot.observedState === 4 ? "Picasso will restart to recover from state 4. " : ""}Services restart only if recovery is needed, which may take several minutes. ${confirm.snapshot.history ? "Previous results exist. Preserve them before starting." : ""}`
         : q === "start"
           ? `Verify the robot is ready. Studio will send StartMapping to Picasso. ${connected ? "" : "Monitoring is offline. Reconnect first if possible."} ${risk ? "Confirm you have saved the previous result or accept that it may be overwritten." : ""}`
           : q === "stop"
             ? "Confirm the robot is stationary. Ending mapping saves this run and cannot be undone. This does not stop robot motion."
-            : `Original VRS: ${s?.services.original}. Current VRS: ${s?.services.vrs}. ${s?.services.original === "active" && s.services.vrs === "inactive" ? "Start VRS and verify its state." : "Keep VRS in its original state."} Navigation is not resumed.${s?.history ? " Keep a copy of your results." : ""}`;
+            : `Original VRS: ${s?.services.original}. Current VRS: ${s?.services.vrs}. ${s?.services.original === "active" && s.services.vrs === "inactive" ? "Start VRS and verify its state." : "Keep VRS in its original state."} Other tasks remain available. Navigation is not resumed.${s?.history ? " Keep a copy of your results." : ""}`;
   function age(k: Layer) {
     const at = scene.ages[k];
     if (at === undefined) return "Waiting";

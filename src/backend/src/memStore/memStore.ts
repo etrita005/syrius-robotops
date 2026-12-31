@@ -84,7 +84,8 @@ export class MemStore {
     return { config: { ...meta }, payload: this.cache.get(key), properties };
   }
 
-  updateCache(key: string, value: unknown): void {
+  updateCache(key: string, value: unknown, generation?: string): boolean {
+    if (generation !== undefined && generation !== this.contextStore.get(key)?.generation) return false;
     const meta = this.metaStore.get(key);
     const oldPayload = this.cache.get(key);
     if (!meta) {
@@ -108,6 +109,7 @@ export class MemStore {
     if (entry) {
       this.handler.onValueChanged(this, entry);
     }
+    return true;
   }
 
   deleteCache(key: string): void {

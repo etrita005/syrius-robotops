@@ -111,9 +111,9 @@ export class MockSshTunnelManager implements TunnelManager {
     }
   }
 
-  async closeSolution(solutionId: string, reason: string): Promise<void> {
+  async closeSolution(solutionId: string, reason: string, robotId?: string): Promise<void> {
     const ids = [...this.sessions.values()]
-      .filter((entry) => entry.snapshot.solutionId === solutionId)
+      .filter((entry) => entry.snapshot.solutionId === solutionId && (!robotId || entry.snapshot.robotId === robotId))
       .map((entry) => entry.snapshot.id);
     await Promise.all(ids.map((id) => this.closeSession(id, reason)));
   }

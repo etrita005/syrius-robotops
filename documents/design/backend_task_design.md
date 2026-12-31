@@ -201,6 +201,7 @@ Writes robot basic info into the in-memory LRU cache (`MemStore`). No SSH or net
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `cacheKey` | `string` | (required) | Cache key for the robot |
+| `cacheGeneration` | `string` | optional | Cache instance captured by the scheduled robot refresh before it reads the device |
 | `robotInfo` | `RobotBasicInfo` | (required) | Robot info object to cache |
 
 ### Context Parameters
@@ -214,12 +215,12 @@ Writes robot basic info into the in-memory LRU cache (`MemStore`). No SSH or net
 | Field | Type | Description |
 |-------|------|-------------|
 | `success` | `true` | Task success marker |
-| `updated` | `true` | Confirmation of cache update |
+| `updated` | `boolean` | True when the write was applied. False for a superseded entry or missing inputs. |
 
 ### Notes
 
 - Only performs update if `cacheKey`, `robotInfo`, and `memStore` are all present
-- Calls `memStore.updateCache(cacheKey, robotInfo)`
+- Calls `memStore.updateCache(cacheKey, robotInfo, cacheGeneration)`. A late result for a deleted or replaced cache is skipped without publishing an SSE update.
 - Basic info and software info are stored in separate cache entries (`{key}` and `{key}/sw`)
 
 ---
@@ -268,6 +269,7 @@ Writes robot software version info into a separate in-memory LRU cache entry (`M
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `cacheKey` | `string` | (required) | Cache key for the robot software info (`{baseKey}/sw`) |
+| `cacheGeneration` | `string` | optional | Cache instance captured by the scheduled robot refresh before it reads the device |
 | `softwareInfo` | `RobotSoftwareInfo` | (required) | Robot software info object to cache |
 
 ### Context Parameters
@@ -281,11 +283,11 @@ Writes robot software version info into a separate in-memory LRU cache entry (`M
 | Field | Type | Description |
 |-------|------|-------------|
 | `success` | `true` | Task success marker |
-| `updated` | `true` | Confirmation of cache update |
+| `updated` | `boolean` | True when the write was applied. False for a superseded entry or missing inputs. |
 
 ### Notes
 
-- Software info is stored in a separate cache entry from basic info (key suffixed with `/sw`)
+- Software info is stored in a separate cache entry from basic info (key suffixed with `/sw`). The software cache has its own generation, checked before the write. Late results cannot replace data fetched from a new endpoint.
 - Only performs update if `cacheKey`, `softwareInfo`, and `memStore` are all present
 
 ---
