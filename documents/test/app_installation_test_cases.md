@@ -102,6 +102,17 @@ Test execution command: `npm --workspace backend run test` (from `src/`)
 **Expected Result**:
 - Command contains `rm -f /tmp/app_package.apk`
 
+### TC-APP-005e: InstallApp fixes ~/.android/ ownership after ADB reset
+
+**Precondition**: None
+
+**Test Steps**:
+1. Create `TestableInstallAppTask` instance
+2. Get the generated command
+
+**Expected Result**:
+- `else` branch contains `chown -R developer:developer ~/.android/`
+
 ### TC-APP-006: CleanupApp generates correct cleanup command
 
 **Precondition**: None

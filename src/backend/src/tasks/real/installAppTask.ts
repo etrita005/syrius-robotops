@@ -12,6 +12,7 @@ else
   rm -rf ~/.android/ || true
   adb kill-server || true
   adb start-server || true
+  chown -R developer:developer ~/.android/ || true
   sleep 3
   systemctl stop syriusrobotics.kuaye.service || true
   adb install -d -r /tmp/app_package.apk

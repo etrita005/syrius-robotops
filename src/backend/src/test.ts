@@ -6990,6 +6990,14 @@ describe("InstallApp task", () => {
     const command = task.command();
     assert.match(command, /rm -f \/tmp\/app_package\.apk/);
   });
+
+  it("TC-APP-005e: should fix ~/.android/ ownership to developer:developer", () => {
+    const task = new TestableInstallAppTask();
+    const command = task.command();
+    const elseIdx = command.indexOf("else");
+    const elseBranch = command.slice(elseIdx);
+    assert.match(elseBranch, /chown -R developer:developer ~\/\.android\//);
+  });
 });
 
 class TestableCleanupAppTask extends CleanupAppTask {
