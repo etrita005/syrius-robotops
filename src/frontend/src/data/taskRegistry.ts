@@ -168,6 +168,11 @@ const UPGRADE_MOVEBASE_DAG = buildUpgradeMovebaseDag(
   "UpgradeMovebaseTask"
 );
 
+const UPGRADE_MOVEBASE_AE_FIX_DAG = buildUpgradeMovebaseDag(
+  "TransferMovebaseTask",
+  "UpgradeMovebaseAeFixTask"
+);
+
 const UPGRADE_ALPHA19_MOVEBASE_DAG = buildUpgradeMovebaseDag(
   "TransferAlpha19MovebaseTask",
   "UpgradeAlpha19MovebaseTask"
@@ -1504,6 +1509,32 @@ export const TASK_REGISTRY: TaskRegistry = {
         expectedVersion: {
           type: "text",
           label: "Expected version",
+          required: true,
+        },
+      },
+    },
+    {
+      type: "upgrade-movebase-ae-fix",
+      name: "Upgrade Movebase (AE Fix)",
+      description:
+        "Upgrade Movebase on robots whose cosmos-applet-engine (AE) version mismatches the installed Movebase metadata. Clears the stale Movebase/AE dependency state before running the offline installer.",
+      robotSelection: {
+        mode: "multiple",
+        description:
+          "Select one or more target robots with a mismatched cosmos-applet-engine (AE) version to upgrade Movebase software.",
+      },
+      dag: UPGRADE_MOVEBASE_AE_FIX_DAG,
+      expectedResults: ["cleanup_done"],
+      errorDag: UPGRADE_MOVEBASE_ERROR_DAG,
+      params: {
+        artifactId: {
+          type: "artifact",
+          label: "Movebase offline package (.zip)",
+          required: true,
+        },
+        expectedVersion: {
+          type: "text",
+          label: "Expected Movebase version",
           required: true,
         },
       },

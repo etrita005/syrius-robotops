@@ -20,6 +20,8 @@ export { UpdateRobotSoftwareInfoTask } from "./real/updateRobotSoftwareInfoTask.
 export { MockUpdateRobotSoftwareInfoTask } from "./mock/mockUpdateRobotSoftwareInfoTask.js";
 export { UpgradeMovebaseTask } from "./real/upgradeMovebaseTask.js";
 export { MockUpgradeMovebaseTask } from "./mock/mockUpgradeMovebaseTask.js";
+export { UpgradeMovebaseAeFixTask } from "./real/upgradeMovebaseAeFixTask.js";
+export { MockUpgradeMovebaseAeFixTask } from "./mock/mockUpgradeMovebaseAeFixTask.js";
 export { TransferAlpha19MovebaseTask } from "./real/transferAlpha19MovebaseTask.js";
 export { MockTransferAlpha19MovebaseTask } from "./mock/mockTransferAlpha19MovebaseTask.js";
 export { UpgradeAlpha19MovebaseTask } from "./real/upgradeAlpha19MovebaseTask.js";

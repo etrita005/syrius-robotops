@@ -59,8 +59,10 @@ import { MockTransferBoosterTask } from "./tasks/mock/mockTransferBoosterTask.js
 import { MockInstallBoosterTask } from "./tasks/mock/mockInstallBoosterTask.js";
 import { TransferAlpha19MovebaseTask } from "./tasks/real/transferAlpha19MovebaseTask.js";
 import { UpgradeAlpha19MovebaseTask } from "./tasks/real/upgradeAlpha19MovebaseTask.js";
+import { UpgradeMovebaseAeFixTask } from "./tasks/real/upgradeMovebaseAeFixTask.js";
 import { MockTransferAlpha19MovebaseTask } from "./tasks/mock/mockTransferAlpha19MovebaseTask.js";
 import { MockUpgradeAlpha19MovebaseTask } from "./tasks/mock/mockUpgradeAlpha19MovebaseTask.js";
+import { MockUpgradeMovebaseAeFixTask } from "./tasks/mock/mockUpgradeMovebaseAeFixTask.js";
 import { MockWaitSshReconnectTask } from "./tasks/mock/mockWaitSshReconnectTask.js";
 import { MockRebootRobotTask } from "./tasks/mock/mockRebootRobotTask.js";
 import { SyncTimeTask } from "./tasks/real/syncTimeTask.js";
@@ -8678,6 +8680,91 @@ describe("Upgrade Alpha1.9 Movebase - Flow Integration", () => {
     const flow = testEngine.getFlow(summary.id);
     assert.ok(flow);
     assert.equal(flow.state, "COMPLETED");
+  });
+});
+
+// ============================================================
+// Upgrade Movebase (AE Fix): UpgradeMovebaseAeFixTask / MockUpgradeMovebaseAeFixTask
+// ============================================================
+
+class TestableUpgradeMovebaseAeFixTask extends UpgradeMovebaseAeFixTask {
+  public command(): string {
+    return this.getSshCommand({});
+  }
+
+  public params(params: ValueMap): ValueMap {
+    return this.buildParams(params) as unknown as ValueMap;
+  }
+}
+
+describe("UpgradeMovebaseAeFix task", () => {
+  it("TC-MBAE-001: should run AE pre-clean commands before install_offline.sh", () => {
+    const task = new TestableUpgradeMovebaseAeFixTask();
+    const cmd = task.command();
+
+    const unzipIndex = cmd.indexOf(
+      "unzip -o /mnt/sdcard/offlineota/alpha2_movebase_offline_package.zip -d /mnt/sdcard/offlineota"
+    );
+    const unholdIndex = cmd.indexOf("apt-mark unhold cosmos-applet-engine || true");
+    const autoIndex = cmd.indexOf("apt-mark auto cosmos-applet-engine || true");
+    const removeIndex = cmd.indexOf("apt-get remove -y update-bionic movebase.meta || true");
+    const installIndex = cmd.indexOf(
+      "/mnt/sdcard/offlineota/alpha2_movebase_offline_package-*/install_offline.sh"
+    );
+
+    assert.ok(cmd.includes("rm -rf /mnt/sdcard/offlineota/alpha2_movebase_offline_package-*"));
+    assert.ok(unzipIndex >= 0);
+    assert.ok(unholdIndex > unzipIndex);
+    assert.ok(autoIndex > unholdIndex);
+    assert.ok(removeIndex > autoIndex);
+    assert.ok(installIndex > removeIndex);
+  });
+
+  it("TC-MBAE-002: should force sudo and default commandTimeout to 900000ms", () => {
+    const task = new TestableUpgradeMovebaseAeFixTask();
+    const params = task.params({ robotIp: "192.168.1.10" });
+
+    assert.equal(params.sudo, true);
+    assert.equal(params.commandTimeout, 900000);
+  });
+
+  it("TC-MBAE-003: should honor explicit commandTimeout override", () => {
+    const task = new TestableUpgradeMovebaseAeFixTask();
+    const params = task.params({ robotIp: "192.168.1.10", commandTimeout: 1200000 });
+
+    assert.equal(params.commandTimeout, 1200000);
+  });
+
+  it("TC-MBAE-004: should wrap all command segments with sudo and keep AE pre-clean in one sh -c", () => {
+    const task = new TestableUpgradeMovebaseAeFixTask();
+    const params = task.params({ robotIp: "192.168.1.10" });
+    const sshCommand = params.sshCommand as string;
+
+    assert.equal(sshCommand.split("sudo -S -p ''").length - 1, 4);
+    assert.ok(
+      sshCommand.includes(
+        "sh -c 'apt-mark unhold cosmos-applet-engine || true; apt-mark auto cosmos-applet-engine || true; apt-get remove -y update-bionic movebase.meta || true'"
+      )
+    );
+    assert.ok(
+      sshCommand.includes(
+        "/mnt/sdcard/offlineota/alpha2_movebase_offline_package-*/install_offline.sh"
+      )
+    );
+  });
+});
+
+describe("Mock UpgradeMovebaseAeFix task", () => {
+  it("TC-MBAE-005: MockUpgradeMovebaseAeFixTask returns simulated success", async () => {
+    const task = new MockUpgradeMovebaseAeFixTask();
+    const startedAt = Date.now();
+    const result = await task.exec({ robotIp: "192.168.1.10" });
+    const elapsedMs = Date.now() - startedAt;
+
+    assert.equal(result.done, true);
+    assert.equal(result.success, true);
+    assert.equal(result.exitCode, 0);
+    assert.ok(elapsedMs >= 4900, `expected ~5s delay, got ${elapsedMs}ms`);
   });
 });
 
