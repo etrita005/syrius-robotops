@@ -2197,3 +2197,36 @@ Same as `SshCommandTask`, plus:
 - SSH command logging: `SshCommandTask` calls the overridable hook `sanitizeCommandForLog(command)` before logging failed commands; `ConfigureRobotNetworkTask` overrides it to return a redacted placeholder so even the base64 payload is not written to logs.
 - Batch DAG: the `configure-robot-network` task type fans out one flow per selected robot. Its single `configureNetwork` node maps `robotIp`, `robotPort`, `securityType`, `ssid`, `username`, `password` from flow input and exposes `network_configured` and `wifi_ip`.
 - Mock variant (`MockConfigureRobotNetworkTask`) validates parameters, logs only non-sensitive fields, sleeps ~1 s, and returns `wifiIp: "192.168.1.50"`, `wifiInterface: "wlan0"`, plus the echoed `ssid`/`securityType`.
+
+---
+
+## 67. UpgradeMovebaseAeFixTask
+
+### Overview
+
+Specialized Movebase upgrade task for robots whose `cosmos-applet-engine` (AE) version mismatches the installed Movebase metadata. Before running the offline installer, it clears the stale AE manual/hold marker and removes the old `update-bionic` + `movebase.meta` chain so `apt` is no longer in a broken dependency state, then executes the bundled `install_offline.sh`.
+
+### Input Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `commandTimeout` | `number` | `900000` (15 min) | Override for long-running offline installation |
+
+Inherits all from `SshCommandTask`. `sudo` forced to `true`.
+
+### Output Parameters
+
+Same as `SshCommandTask`.
+
+### Notes
+
+- Hardcoded 4-step command:
+  1. `rm -rf /mnt/sdcard/offlineota/alpha2_movebase_offline_package-*` — remove the previously extracted package
+  2. `unzip -o /mnt/sdcard/offlineota/alpha2_movebase_offline_package.zip -d /mnt/sdcard/offlineota` — extract the package
+  3. `sh -c 'apt-mark unhold cosmos-applet-engine || true; apt-mark auto cosmos-applet-engine || true; apt-get remove -y update-bionic movebase.meta || true'` — AE-fix pre-clean commands
+  4. `/mnt/sdcard/offlineota/alpha2_movebase_offline_package-*/install_offline.sh` — run the bundled installer
+- The AE pre-clean steps are grouped in a single `sh -c` segment with no `&&`, because `SshCommandTask` splits the raw command on `&&` and prefixes each segment with `sudo`.
+- `apt-mark auto cosmos-applet-engine` allows the installer's `apt autoremove` to remove the mismatched AE version; `apt-get remove -y update-bionic movebase.meta` removes both old meta packages together so apt can clear the broken dependency without requiring a valid `movebase.meta` dependency chain.
+- Each pre-clean command ends with `|| true` so missing packages/hold markers do not abort the cleanup; failures in the subsequent extract/install steps still fail the task through the `&&` chain.
+- The 15-minute timeout mirrors `UpgradeMovebaseTask`; cleanup after a successful upgrade is handled by `DeleteMovebaseTask` in the shared `UPGRADE_MOVEBASE_ERROR_DAG`/cleanup node.
+- `MockUpgradeMovebaseAeFixTask` sleeps ~5 s and returns simulated success (`done`, `success`, `exitCode: 0`).

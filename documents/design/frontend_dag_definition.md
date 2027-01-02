@@ -198,6 +198,26 @@ input variables ──→ [transfer] ──→ [upgrade] ──→ [reboot] ─�
 - 离线包脚本无需修改即可运行，安装后 `/opt/cosmos/etc/ota/version` 写入 `5.3.2148`，供 `MatchMovebaseVersionTask` 校验
 - 异常 DAG：`UPGRADE_MOVEBASE_ERROR_DAG`（清理残留安装包）
 
+#### upgrade-movebase-ae-fix（Movebase 升级 - AE 版本不匹配修复）
+
+六步流程，与 `upgrade-movebase` 相同，仅 `upgrade` 节点使用 `UpgradeMovebaseAeFixTask`：
+
+```
+input variables ──→ [transfer] ──→ [upgrade] ──→ [reboot] ──→ [wait_reconnect] ──→ [verify_version] ──→ [cleanup] ──→ cleanup_done
+如果主流程任一任务失败：
+[error_cleanup] ──→ error_cleanup_done
+```
+- 解析器：`TransferMovebaseTask`, `UpgradeMovebaseAeFixTask`, `RebootRobotTask`, `WaitSshReconnectTask`, `MatchMovebaseVersionTask`, `DeleteMovebaseTask`
+- 输入依赖：`robotIp`, `robotPort`, `artifactId`, `expectedVersion`
+- 预期结果：`cleanup_done`
+- `transfer` 节点将离线包传输到机器人 `/mnt/sdcard/offlineota/alpha2_movebase_offline_package.zip`
+- `upgrade` 节点清理旧解压目录、解压离线包，先执行如下 AE 修复前置命令后再运行包内 `install_offline.sh`：
+  - `apt-mark unhold cosmos-applet-engine || true`
+  - `apt-mark auto cosmos-applet-engine || true`
+  - `apt-get remove -y update-bionic movebase.meta || true`
+- 前置命令通过单个 `sh -c '...'` 执行，避免被 `SshCommandTask` 的 sudo 包装按 `&&` 拆分
+- 异常 DAG：`UPGRADE_MOVEBASE_ERROR_DAG`（清理残留安装包）
+
 #### install-booster（安装最小系统 Booster）
 
 两步流程：

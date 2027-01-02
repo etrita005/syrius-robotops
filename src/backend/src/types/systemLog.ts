@@ -85,6 +85,7 @@ export const KNOWN_MODULES = [
   "UpdateRobotBasicInfoTask",
   "UpdateRobotSoftwareInfoTask",
   "UpgradeMovebaseTask",
+  "UpgradeMovebaseAeFixTask",
   "TransferAlpha19MovebaseTask",
   "UpgradeAlpha19MovebaseTask",
   "TransferMovebaseTask",

@@ -51,3 +51,46 @@ describe("TASK_REGISTRY - Deploy Calibration Result", () => {
     expect(new Set(types).size).toBe(types.length);
   });
 });
+
+describe("TASK_REGISTRY - Upgrade Movebase (AE Fix)", () => {
+  function findAeFixDefinition() {
+    const def = TASK_REGISTRY.taskTypes.find(
+      (taskType) => taskType.type === "upgrade-movebase-ae-fix",
+    );
+    expect(def).toBeDefined();
+    return def!;
+  }
+
+  it("TC-UNIT-FE-MBAE-001: registers upgrade-movebase-ae-fix with multi-robot selection and artifact input", () => {
+    const def = findAeFixDefinition();
+
+    expect(def.name).toBe("Upgrade Movebase (AE Fix)");
+    expect(def.robotSelection.mode).toBe("multiple");
+    expect(def.params.artifactId).toMatchObject({
+      type: "artifact",
+      label: "Movebase offline package (.zip)",
+      required: true,
+    });
+    expect(def.params.expectedVersion).toMatchObject({
+      type: "text",
+      label: "Expected Movebase version",
+      required: true,
+    });
+    expect(def.expectedResults).toEqual(["cleanup_done"]);
+  });
+
+  it("TC-UNIT-FE-MBAE-002: wires transfer to UpgradeMovebaseAeFixTask and shares error cleanup DAG", () => {
+    const def = findAeFixDefinition();
+    const tasks = def.dag.tasks;
+
+    expect(tasks.transfer.resolver.name).toBe("TransferMovebaseTask");
+    expect(tasks.upgrade.resolver.name).toBe("UpgradeMovebaseAeFixTask");
+    expect(tasks.upgrade.requires).toEqual(["robotIp", "robotPort", "transfer_done"]);
+    expect(tasks.cleanup.resolver.name).toBe("DeleteMovebaseTask");
+
+    const errorTasks = def.errorDag?.tasks ?? {};
+    expect(Object.keys(errorTasks)).toEqual(["error_cleanup"]);
+    expect(errorTasks.error_cleanup.resolver.name).toBe("DeleteMovebaseTask");
+    expect(errorTasks.error_cleanup.provides).toEqual(["error_cleanup_done"]);
+  });
+});
